@@ -1,20 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { requireUser } from "@/lib/auth/sessionServer";
-import { consumeHourly, limitResponse } from "@/lib/rateLimit";
+import { consumeWindow, limitResponse } from "@/lib/rateLimit";
+import { limitsFor, normalizePlan, PLAN_LABELS } from "@/lib/plans";
 import { lazy } from "@/lib/lazy";
 
 const openai = lazy(() => new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 }));
 
-// Hourly questions per plan. Ask PHYGO is only used inside the signed-in
-// dashboard, so anonymous calls are refused.
-const LIMITS: Record<string, number> = {
-  free: 20,
-  pro: 200,
-  super_pro: 100000, // di fatto illimitato
-};
+// Questions per rolling 24 hours, per plan (lib/plans.ts). Ask PHYGO is only
+// used inside the signed-in dashboard, so anonymous calls are refused.
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
   // Before: the plan was read with the anon key and no session, so RLS on
@@ -24,8 +21,13 @@ export async function POST(request: NextRequest) {
   const gate = await requireUser();
   if (!gate.ok) return gate.response;
   const { data: profile } = await gate.supabase.from("profiles").select("plan").eq("id", gate.user.id).maybeSingle();
-  const plan = profile?.plan || "free";
-  const limited = limitResponse(await consumeHourly(`user:${gate.user.id}`, LIMITS[plan] ?? LIMITS.free));
+  const plan = normalizePlan(profile?.plan);
+  const perDay = limitsFor(plan).askPerDay;
+  const limited = limitResponse(await consumeWindow(`ask-day:${gate.user.id}`, perDay, DAY_MS), {
+    error: `Hai usato le ${perDay} domande giornaliere del piano ${PLAN_LABELS[plan]}. Riprova domani o passa a un piano superiore.`,
+    code: "plan_limit",
+    retryAfterSeconds: 24 * 60 * 60,
+  });
   if (limited) return limited;
 
   try {

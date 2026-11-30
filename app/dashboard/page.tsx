@@ -234,7 +234,9 @@ export default function DashboardPage() {
         // (can_manage_patients()). A bare 42501 ("permission denied for table")
         // is a missing privilege, not the account's status: generic error.
         const deniedByRules = error.code === '42501' && /row-level security/i.test(error.message ?? '')
-        setCreateError(deniedByRules ? t.home.createDenied : t.home.createError)
+        // P0001 "plan_limit": the plan's patient limit (sql/2026-11-30_billing_and_plan_limits_PROPOSED.sql).
+        const planLimit = error.code === 'P0001' && /plan_limit/.test(error.message ?? '')
+        setCreateError(planLimit ? t.home.createPlanLimit : deniedByRules ? t.home.createDenied : t.home.createError)
         return
       }
 

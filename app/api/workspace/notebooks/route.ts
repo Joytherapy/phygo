@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser } from '@/lib/workspace/authServer'
+import { getWorkspaceUsage, notebookRefusal, quotaExceeded } from '@/lib/workspace/quota'
 import type { NotebookPageFormat, NotebookPageTemplate } from '@/lib/workspace/types'
 
 const VALID_TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
@@ -41,6 +42,13 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   const name = typeof body?.name === 'string' ? body.name.trim() : ''
   if (!name) return NextResponse.json({ error: 'name is required' }, { status: 400 })
+
+  try {
+    const refusal = notebookRefusal(await getWorkspaceUsage(supabase, user.id))
+    if (refusal) return quotaExceeded(refusal)
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
 
   const template: NotebookPageTemplate = VALID_TEMPLATES.includes(body?.template) ? body.template : 'blank'
   const format: NotebookPageFormat = VALID_FORMATS.includes(body?.format) ? body.format : 'a4'

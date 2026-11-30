@@ -207,16 +207,22 @@ export interface LandingDict {
     sub: string;
     /** The only offer that exists today: a free account. */
     today: { label: string; name: string; price: string; text: string; items: string[]; limits: string; cta: string };
-    /** Paid plans are planned, not purchasable (there is no checkout). */
+    /** Shown while payments are off (NEXT_PUBLIC_BILLING_ENABLED is not "true"). */
     planned: { label: string; status: string; note: string };
+    /** Shown once payments are live: replaces title, sub and the planned labels. */
+    live: { title: string; sub: string; label: string; status: string; note: string };
     monthly: string;
     annual: string;
+    /** "{pct}" is replaced by the yearly saving. */
     save: string;
     perMonth: string;
+    perYear: string;
     custom: string;
     billingLabel: string;
     notYet: string;
-    tiers: { description: string; features: string[]; cta: string }[];
+    choose: string;
+    /** Student, Physio Pro, Clinic, in that order. */
+    tiers: { name: string; description: string; features: string[]; cta: string }[];
   };
   faq: { eyebrow: string; title: string; items: { q: string; a: string }[] };
   final: { title: string; text: string; cta: string; secondary: string; note: string };
@@ -313,8 +319,9 @@ export function formatNumber(lang: AppLang, n: number): string {
 export function formatPrice(lang: AppLang, amount: number): string {
   return new Intl.NumberFormat(LANDING_LOCALE[lang], {
     style: 'currency',
-    currency: 'USD',
+    currency: 'EUR',
     currencyDisplay: 'narrowSymbol',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(amount);
 }

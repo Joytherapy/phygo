@@ -30,6 +30,7 @@ interface DashboardDict {
     loadErrorBody: string
     createError: string
     createDenied: string
+    createPlanLimit: string
     addFirstPatient: string
   }
   agenda: {
@@ -78,6 +79,7 @@ const it: DashboardDict = {
     loadErrorBody: 'Controlla la connessione e riprova. Nessun dato è stato modificato.',
     createError: 'Il paziente non è stato salvato. Riprova.',
     createDenied: 'Il paziente non è stato salvato: il tuo account non può ancora aggiungere pazienti. Controlla lo stato della verifica nel Profilo.',
+    createPlanLimit: 'Hai raggiunto i 2 pazienti del piano Free. Passa a Fisio Pro da Abbonamento per aggiungerne altri.',
     addFirstPatient: 'Aggiungi il primo paziente',
   },
   agenda: {
@@ -126,6 +128,7 @@ const en: DashboardDict = {
     loadErrorBody: 'Check your connection and try again. No data has been changed.',
     createError: 'The patient was not saved. Please try again.',
     createDenied: "The patient was not saved: your account can't add patients yet. Check your verification status in your Profile.",
+    createPlanLimit: 'You have reached the 2 patients included in the Free plan. Upgrade to Physio Pro from Subscription to add more.',
     addFirstPatient: 'Add your first patient',
   },
   agenda: {
@@ -174,6 +177,7 @@ const es: DashboardDict = {
     loadErrorBody: 'Comprueba tu conexión e inténtalo de nuevo. No se ha modificado ningún dato.',
     createError: 'El paciente no se ha guardado. Inténtalo de nuevo.',
     createDenied: 'El paciente no se ha guardado: tu cuenta todavía no puede añadir pacientes. Revisa el estado de la verificación en tu Perfil.',
+    createPlanLimit: 'Has alcanzado los 2 pacientes del plan Free. Pasa a Physio Pro desde Suscripción para añadir más.',
     addFirstPatient: 'Añade tu primer paciente',
   },
   agenda: {
@@ -222,6 +226,7 @@ const fr: DashboardDict = {
     loadErrorBody: "Vérifiez votre connexion et réessayez. Aucune donnée n'a été modifiée.",
     createError: "Le patient n'a pas été enregistré. Réessayez.",
     createDenied: "Le patient n'a pas été enregistré : votre compte ne peut pas encore ajouter de patients. Vérifiez le statut de votre vérification dans votre Profil.",
+    createPlanLimit: "Vous avez atteint les 2 patients du plan Free. Passez à Physio Pro depuis Abonnement pour en ajouter d'autres.",
     addFirstPatient: 'Ajouter votre premier patient',
   },
   agenda: {
