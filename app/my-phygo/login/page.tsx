@@ -99,6 +99,12 @@ function MyPhygoLogin() {
           />
         </div>
 
+        <p className="-mt-2 text-right text-xs">
+          <a href={`/reset-password?lang=${lang}`} className="text-[#5B63E6] dark:text-[#A5B4FF] hover:underline">
+            {ENTRY_STRINGS[lang].login.forgotPassword}
+          </a>
+        </p>
+
         {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
 
         <button
