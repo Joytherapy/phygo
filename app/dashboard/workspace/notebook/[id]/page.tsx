@@ -101,10 +101,23 @@ export default function WorkspaceNotebookPageRoute() {
     // page's blank paper renders for a moment with the PREVIOUS page's
     // annotations still on screen.
     setAnnotations([])
+    const pageId = currentPage.id
+    let stale = false // page changed before this response arrived
     fetch(`/api/workspace/annotations?targetType=notebook_page&targetId=${currentPage.id}`)
       .then((res) => res.json())
-      .then((json) => setAnnotations(json.annotations || []))
-      .finally(() => setPageLoading(false))
+      .then((json) => {
+        if (stale) return
+        const loaded: WorkspaceAnnotation[] = json.annotations || []
+        // Keep anything written while the page was still loading (optimistic
+        // temp-* rows for THIS page) instead of wiping it from view.
+        setAnnotations((prev) => [...loaded, ...prev.filter((a) => a.target_id === pageId && !loaded.some((l) => l.id === a.id))])
+      })
+      .finally(() => {
+        if (!stale) setPageLoading(false)
+      })
+    return () => {
+      stale = true
+    }
   }, [currentPage?.id])
 
   useEffect(() => {
@@ -375,12 +388,16 @@ export default function WorkspaceNotebookPageRoute() {
         </h1>
       </div>
 
-      <div className="flex-1 min-h-0">
-        {pageLoading ? (
-          <div className="flex h-full items-center justify-center text-ink/55 dark:text-white/40">
+      {/* The page view stays mounted while a page's annotations load, so the
+          chosen tool, colour and thickness survive page turns (it used to
+          unmount and reset to defaults on every page change). */}
+      <div className="relative flex-1 min-h-0">
+        {pageLoading && (
+          <div className="pointer-events-none absolute left-1/2 top-24 z-30 -translate-x-1/2 rounded-full bg-white/90 dark:bg-[#171821]/90 p-2 text-ink/55 dark:text-white/40 shadow-soft">
             <Loader2 size={18} className="animate-spin" />
           </div>
-        ) : (
+        )}
+        {(
           <NotebookPageView
             page={currentPage}
             pageIndex={pageIndex}

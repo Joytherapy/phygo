@@ -11,7 +11,7 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -129,7 +129,7 @@ export default function NotebookPageView({
   const paperWrapRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
 
-  const [tool, setTool] = useState<AnnotationTool>('select')
+  const [tool, setTool] = useState<AnnotationTool>('pen') // a notebook opens ready to write, like GoodNotes
   // Ink defaults follow the current paper's darkness — a dark default ink
   // on dark paper is the same invisible-stroke bug PEN_COLORS' white-page
   // fix addressed, just mirrored. Re-picked only when the paper's darkness
@@ -178,6 +178,14 @@ export default function NotebookPageView({
     if (document.fullscreenElement) document.exitFullscreen()
     else containerRef.current?.requestFullscreen()
   }
+
+  // Memoized per type so an unrelated re-render (e.g. the "Saving…/Saved"
+  // indicator ticking right after every stroke) doesn't hand the canvas a
+  // fresh array and force it to re-smooth every stroke on the page while
+  // the next one is being written.
+  const inkAnnotations = useMemo(() => annotations.filter((a) => a.type === 'stroke' || a.type === 'shape'), [annotations])
+  const textAnnotations = useMemo(() => annotations.filter((a) => a.type === 'text'), [annotations])
+  const imageAnnotations = useMemo(() => annotations.filter((a) => a.type === 'image'), [annotations])
 
   const paperWidth = Math.min(containerWidth || 600, MAX_PAPER_WIDTH)
   const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
@@ -394,10 +402,12 @@ export default function NotebookPageView({
             backgroundColor: paperColor,
             backgroundImage: templateBackground(page.template, paperColor),
             userSelect: 'none',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
           }}
         >
           <AnnotationCanvas
-            annotations={annotations.filter((a) => a.type === 'stroke' || a.type === 'shape')}
+            annotations={inkAnnotations}
             tool={tool}
             color={activeColor}
             width={activeWidth}
@@ -408,7 +418,7 @@ export default function NotebookPageView({
             eraserSize={eraserSize}
           />
           <TextAnnotationLayer
-            annotations={annotations.filter((a) => a.type === 'text')}
+            annotations={textAnnotations}
             tool={tool}
             color={textColor}
             backgroundColor={textBackground}
@@ -419,7 +429,7 @@ export default function NotebookPageView({
             onDelete={onDeleteAnnotation}
           />
           <ImageAnnotationLayer
-            annotations={annotations.filter((a) => a.type === 'image')}
+            annotations={imageAnnotations}
             tool={tool}
             onUpdate={onUpdateAnnotation}
             onDelete={onDeleteAnnotation}
