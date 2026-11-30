@@ -1139,6 +1139,8 @@ interface UiDict {
     instructionsLabel: string;
     tipLabel: string;
     zoneLabel: string;
+    /** Zona usata solo dagli esercizi (non esiste nel Body Map). */
+    wholeBodyZone: string;
   };
 }
 
@@ -2546,6 +2548,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       instructionsLabel: 'Istruzioni',
       tipLabel: 'Suggerimento',
       zoneLabel: 'Zona',
+      wholeBodyZone: 'Corpo Intero / Equilibrio e Andatura',
     },
   },
   en: {
@@ -3951,6 +3954,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       instructionsLabel: 'Instructions',
       tipLabel: 'Tip',
       zoneLabel: 'Zone',
+      wholeBodyZone: 'Whole Body / Balance and Gait',
     },
   },
   es: {
@@ -5356,6 +5360,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       instructionsLabel: 'Instrucciones',
       tipLabel: 'Consejo',
       zoneLabel: 'Zona',
+      wholeBodyZone: 'Cuerpo Entero / Equilibrio y Marcha',
     },
   },
   fr: {
@@ -6761,6 +6766,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       instructionsLabel: 'Instructions',
       tipLabel: 'Conseil',
       zoneLabel: 'Zone',
+      wholeBodyZone: 'Corps Entier / Équilibre et Marche',
     },
   },
 };

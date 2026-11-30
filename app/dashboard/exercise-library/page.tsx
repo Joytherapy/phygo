@@ -41,31 +41,13 @@ interface ExerciseEntry {
   image_end_url: string | null;
 }
 
-/** Le 20 zone del Body Map (stesso slug/ordine/nome italiano usati in quella sezione),
- *  cosi' gli esercizi sono gia' pronti per essere collegati li' in futuro. */
-const BODY_ZONES: { slug: string; name: string }[] = [
-  { slug: 'cervical-spine', name: 'Rachide Cervicale' },
-  { slug: 'shoulder', name: 'Spalla' },
-  { slug: 'thoracic-spine', name: 'Rachide Toracico / Schiena Alta' },
-  { slug: 'elbow', name: 'Gomito' },
-  { slug: 'wrist-hand', name: 'Polso / Mano' },
-  { slug: 'lumbar-spine', name: 'Rachide Lombare / Schiena Bassa' },
-  { slug: 'hip', name: 'Anca' },
-  { slug: 'knee', name: 'Ginocchio' },
-  { slug: 'ankle-foot', name: 'Caviglia / Piede' },
-  { slug: 'whole-body', name: 'Corpo Intero / Equilibrio e Andatura' },
-  { slug: 'trapezius', name: 'Trapezio' },
-  { slug: 'forearm', name: 'Avambraccio' },
-  { slug: 'chest', name: 'Petto / Pettorali' },
-  { slug: 'core-abdomen', name: 'Core / Addome' },
-  { slug: 'glutes', name: 'Glutei' },
-  { slug: 'quadriceps', name: 'Quadricipite' },
-  { slug: 'hamstrings', name: 'Femorali' },
-  { slug: 'calf', name: 'Polpaccio' },
-  { slug: 'biceps', name: 'Bicipite' },
-  { slug: 'triceps', name: 'Tricipite' },
-];
-const BODY_ZONE_NAME: Record<string, string> = Object.fromEntries(BODY_ZONES.map((z) => [z.slug, z.name]));
+/** Le 20 zone del Body Map, nello stesso ordine di quella sezione. I nomi visibili
+ *  vengono da ui.bodyMap.zoneNames nella lingua attiva (whole-body esiste solo qui). */
+const BODY_ZONE_SLUGS = [
+  'cervical-spine', 'shoulder', 'thoracic-spine', 'elbow', 'wrist-hand', 'lumbar-spine', 'hip', 'knee',
+  'ankle-foot', 'whole-body', 'trapezius', 'forearm', 'chest', 'core-abdomen', 'glutes', 'quadriceps',
+  'hamstrings', 'calf', 'biceps', 'triceps',
+] as const;
 
 const CATEGORY_STYLE: Record<string, { gradient: string; glow: string; icon: typeof Dumbbell }> = {
   Bodyweight: { gradient: 'linear-gradient(135deg, #7C83FF 0%, #8B5CF6 100%)', glow: 'rgba(124,131,255,0.28)', icon: PersonStanding },
@@ -145,6 +127,10 @@ export default function ExerciseLibraryPage() {
   const uiFull = useUiStrings();
   const ui = uiFull.exerciseLibraryPage;
   const numberLocale = NUMBER_LOCALE[lang] || 'en-US';
+  const zoneName = (slug: string): string =>
+    slug === 'whole-body'
+      ? ui.wholeBodyZone
+      : (uiFull.bodyMap.zoneNames as Record<string, string>)[slug] ?? slug;
   const [exercises, setExercises] = useState<ExerciseEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -238,8 +224,9 @@ export default function ExerciseLibraryPage() {
       counts.set(ex.body_region, (counts.get(ex.body_region) || 0) + 1);
     }
     // Ordine fisso come nel Body Map, non per conteggio: più facile da scorrere per chi cerca una zona precisa.
-    return BODY_ZONES.filter((z) => counts.has(z.slug)).map((z) => ({ ...z, count: counts.get(z.slug) as number }));
-  }, [exercises]);
+    return BODY_ZONE_SLUGS.filter((slug) => counts.has(slug)).map((slug) => ({ slug, name: zoneName(slug), count: counts.get(slug) as number }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exercises, lang]);
 
   const equipmentCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -287,7 +274,7 @@ export default function ExerciseLibraryPage() {
   const hasMore = visibleCount < filteredExercises.length;
 
   const filterLabel = (f: NonNullable<LibraryFilter>) =>
-    f.type === 'region' ? BODY_ZONE_NAME[f.value] || f.value : f.type === 'tag' ? ui.hiitLabel : f.value;
+    f.type === 'region' ? zoneName(f.value) : f.type === 'tag' ? ui.hiitLabel : f.value;
 
   return (
     <div className="relative min-h-screen bg-[#f7f7f8] dark:bg-[#050608] overflow-hidden transition-colors">
@@ -702,7 +689,7 @@ export default function ExerciseLibraryPage() {
                       className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90"
                       style={{ background: 'linear-gradient(135deg, #A855F7 0%, #EC4899 100%)' }}
                     >
-                      {ui.zoneLabel}: {BODY_ZONE_NAME[openExercise.body_region] || openExercise.body_region}
+                      {ui.zoneLabel}: {zoneName(openExercise.body_region)}
                     </button>
                   )}
                 </div>
