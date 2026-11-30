@@ -29,6 +29,22 @@ type EntryDict = {
     patientLink: string;
     terms: string;
     privacy: string;
+    forgotPassword: string;
+  };
+  reset: {
+    requestTitle: string;
+    requestSub: string;
+    sendLink: string;
+    sending: string;
+    linkSent: string;
+    newTitle: string;
+    newSub: string;
+    newPassword: string;
+    save: string;
+    saving: string;
+    saved: string;
+    linkExpired: string;
+    backToLogin: string;
   };
   onboarding: {
     welcome: string;
@@ -84,6 +100,22 @@ const en: EntryDict = {
     patientLink: 'Go to My Phygo',
     terms: 'Terms of Service',
     privacy: 'Privacy Policy',
+    forgotPassword: 'Forgot your password?',
+  },
+  reset: {
+    requestTitle: 'Reset your password',
+    requestSub: 'Enter your account email and we\'ll send you a link to choose a new password.',
+    sendLink: 'Send link',
+    sending: 'Sending…',
+    linkSent: 'If an account exists for this email, you\'ll receive a link in a few minutes. Check your spam folder too.',
+    newTitle: 'Choose a new password',
+    newSub: 'At least 6 characters.',
+    newPassword: 'New password',
+    save: 'Save password',
+    saving: 'Saving…',
+    saved: 'Password updated. Opening your account…',
+    linkExpired: 'This link is invalid or has expired. Request a new one below.',
+    backToLogin: 'Back to log in',
   },
   onboarding: {
     welcome: 'Welcome to PHYGO',
@@ -141,6 +173,22 @@ const it: EntryDict = {
     patientLink: 'Vai a My Phygo',
     terms: 'Termini di servizio',
     privacy: 'Informativa sulla privacy',
+    forgotPassword: 'Password dimenticata?',
+  },
+  reset: {
+    requestTitle: 'Reimposta la password',
+    requestSub: 'Inserisci l’email del tuo account: ti mandiamo un link per scegliere una nuova password.',
+    sendLink: 'Invia link',
+    sending: 'Invio…',
+    linkSent: 'Se esiste un account con questa email, riceverai un link entro pochi minuti. Controlla anche lo spam.',
+    newTitle: 'Scegli una nuova password',
+    newSub: 'Almeno 6 caratteri.',
+    newPassword: 'Nuova password',
+    save: 'Salva password',
+    saving: 'Salvataggio…',
+    saved: 'Password aggiornata. Apro il tuo account…',
+    linkExpired: 'Il link non è valido o è scaduto. Richiedine uno nuovo qui sotto.',
+    backToLogin: 'Torna all’accesso',
   },
   onboarding: {
     welcome: 'Benvenuto in PHYGO',
@@ -198,6 +246,22 @@ const es: EntryDict = {
     patientLink: 'Ir a My Phygo',
     terms: 'Condiciones del servicio',
     privacy: 'Política de privacidad',
+    forgotPassword: '¿Olvidaste tu contraseña?',
+  },
+  reset: {
+    requestTitle: 'Restablece tu contraseña',
+    requestSub: 'Introduce el email de tu cuenta y te enviaremos un enlace para elegir una nueva contraseña.',
+    sendLink: 'Enviar enlace',
+    sending: 'Enviando…',
+    linkSent: 'Si existe una cuenta con este email, recibirás un enlace en unos minutos. Revisa también la carpeta de spam.',
+    newTitle: 'Elige una nueva contraseña',
+    newSub: 'Al menos 6 caracteres.',
+    newPassword: 'Nueva contraseña',
+    save: 'Guardar contraseña',
+    saving: 'Guardando…',
+    saved: 'Contraseña actualizada. Abriendo tu cuenta…',
+    linkExpired: 'El enlace no es válido o ha caducado. Solicita uno nuevo aquí abajo.',
+    backToLogin: 'Volver al inicio de sesión',
   },
   onboarding: {
     welcome: 'Te damos la bienvenida a PHYGO',
@@ -255,6 +319,22 @@ const fr: EntryDict = {
     patientLink: 'Aller sur My Phygo',
     terms: 'Conditions d’utilisation',
     privacy: 'Politique de confidentialité',
+    forgotPassword: 'Mot de passe oublié ?',
+  },
+  reset: {
+    requestTitle: 'Réinitialiser le mot de passe',
+    requestSub: 'Saisissez l’e-mail de votre compte : nous vous enverrons un lien pour choisir un nouveau mot de passe.',
+    sendLink: 'Envoyer le lien',
+    sending: 'Envoi…',
+    linkSent: 'Si un compte existe pour cet e-mail, vous recevrez un lien dans quelques minutes. Vérifiez aussi vos spams.',
+    newTitle: 'Choisissez un nouveau mot de passe',
+    newSub: 'Au moins 6 caractères.',
+    newPassword: 'Nouveau mot de passe',
+    save: 'Enregistrer',
+    saving: 'Enregistrement…',
+    saved: 'Mot de passe mis à jour. Ouverture de votre compte…',
+    linkExpired: 'Ce lien n’est pas valide ou a expiré. Demandez-en un nouveau ci-dessous.',
+    backToLogin: 'Retour à la connexion',
   },
   onboarding: {
     welcome: 'Bienvenue sur PHYGO',
