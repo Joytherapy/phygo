@@ -11,6 +11,7 @@ import { Check, Search, X } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { lazy } from '@/lib/lazy'
 import { CARE_STRINGS } from '@/lib/i18n/careStrings'
+import { UI_STRINGS } from '@/lib/i18n/uiStrings'
 import { PRIMARY_BTN, SECONDARY_BTN } from '@/components/ui/premium'
 
 const supabase = lazy(() => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!))
@@ -34,7 +35,13 @@ const cache = new Map<string, { at: number; exercises: LibraryExercise[] }>()
 const CACHE_MS = 20 * 60 * 1000
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-const haystack = (e: LibraryExercise) => fold([e.name, e.primary_muscle, e.body_region, e.category, ...(e.equipment ?? []), ...(e.tags ?? [])].filter(Boolean).join(' '))
+// body_region is a Body Map slug ("shoulder"): shown and searched by its name in the active language.
+const zoneName = (lang: keyof typeof UI_STRINGS, slug: string | null) => {
+  if (!slug) return null
+  const ui = UI_STRINGS[lang]
+  return slug === 'whole-body' ? ui.exerciseLibraryPage.wholeBodyZone : (ui.bodyMap.zoneNames as Record<string, string>)[slug] ?? slug
+}
+const haystack = (e: LibraryExercise, lang: keyof typeof UI_STRINGS) => fold([e.name, e.primary_muscle, e.body_region, zoneName(lang, e.body_region), e.category, ...(e.equipment ?? []), ...(e.tags ?? [])].filter(Boolean).join(' '))
 
 export default function LibraryExercisePicker({ patientId, excludeIds, preselectIds = [], onAdd, onClose }: { patientId: string; excludeIds: string[]; preselectIds?: string[]; onAdd: (exercises: LibraryExercise[]) => void; onClose: () => void }) {
   const { lang } = useLanguage()
@@ -92,10 +99,10 @@ export default function LibraryExercisePicker({ patientId, excludeIds, preselect
     const words = fold(query).split(/\s+/).filter(Boolean)
     if (words.length === 0) return available
     return available.filter((e) => {
-      const text = haystack(e)
+      const text = haystack(e, lang)
       return words.every((w) => text.includes(w))
     })
-  }, [query, available])
+  }, [query, available, lang])
 
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
   const add = () => {
@@ -105,7 +112,7 @@ export default function LibraryExercisePicker({ patientId, excludeIds, preselect
 
   const row = (e: LibraryExercise) => {
     const on = picked.includes(e.id)
-    const meta = [e.primary_muscle, e.body_region, ...(e.equipment ?? []).filter((x) => x && x.toLowerCase() !== 'none').slice(0, 1)].filter(Boolean).join(' · ')
+    const meta = [e.primary_muscle, zoneName(lang, e.body_region), ...(e.equipment ?? []).filter((x) => x && x.toLowerCase() !== 'none').slice(0, 1)].filter(Boolean).join(' · ')
     return (
       <li key={e.id}>
         <label data-testid="care-library-option" className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${on ? 'border-[#7C83FF]/60 bg-[#7C83FF]/[0.06]' : 'border-black/[0.06] hover:bg-black/[0.02] dark:border-white/[0.08] dark:hover:bg-white/[0.03]'}`}>
