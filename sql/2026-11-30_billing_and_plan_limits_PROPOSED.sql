@@ -80,7 +80,9 @@ declare
   current_rows integer;
 begin
   -- Only browser sessions are limited; the service role and the SQL editor are not.
-  if current_user not in ('anon', 'authenticated') then
+  -- auth.role() reads the request's JWT: inside this SECURITY DEFINER function
+  -- current_user is the function owner, so it cannot tell who is calling.
+  if coalesce(auth.role(), '') not in ('anon', 'authenticated') then
     return new;
   end if;
 
