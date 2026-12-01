@@ -7,25 +7,27 @@ import type { AppLang } from "@/lib/i18n/uiStrings";
 import { formatPrice, publicPath, signupHref, type LandingDict } from "@/lib/i18n/landingStrings";
 import { EASE, Reveal, SectionHeader } from "./ui";
 
-// What exists today is a free account (profiles.plan = 'free'): there is no
-// checkout or billing in the code. Paid plans are therefore shown as
-// planned, with no purchase buttons. Free-account limits reflect the code:
-// Ask PHYGO is rate-limited per plan (app/api/ask-phygo) and the Pro Library
-// requires a pro plan (app/api/library/list). Planned prices are in USD.
+// Paid plans: Student and Physio Pro are sold through Stripe (see
+// app/api/billing/*), Clinic is by contact. Until the Stripe keys are set in
+// production, NEXT_PUBLIC_BILLING_ENABLED stays unset and the paid plans are
+// shown as "planned" with no purchase button. Prices are in EUR, VAT included,
+// and must match the Stripe prices and lib/plans.ts.
+const BILLING_LIVE = process.env.NEXT_PUBLIC_BILLING_ENABLED === "true";
+
 const PLANS = [
-  { name: "Starter", monthly: 19, annual: 15 },
-  { name: "Professional", monthly: 49, annual: 39 },
-  { name: "Clinic", monthly: null, annual: null },
+  { key: "student", monthly: 4.99, annual: 39 },
+  { key: "pro", monthly: 29, annual: 290 },
+  { key: "clinic", monthly: null, annual: null },
 ] as const;
 
 export default function PricingSection({ lang, pricing }: { lang: AppLang; pricing: LandingDict["pricing"] }) {
-  const [annual, setAnnual] = useState(false);
+  const [annual, setAnnual] = useState(true);
   const today = pricing.today;
 
   return (
     <section id="pricing" aria-labelledby="pricing-title" className="relative scroll-mt-16 py-24 sm:py-32">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <SectionHeader id="pricing-title" index="08" eyebrow={pricing.eyebrow} title={pricing.title} intro={pricing.sub} />
+        <SectionHeader id="pricing-title" index="08" eyebrow={pricing.eyebrow} title={BILLING_LIVE ? pricing.live.title : pricing.title} intro={BILLING_LIVE ? pricing.live.sub : pricing.sub} />
 
         <div className="mt-14 grid grid-cols-1 items-start gap-6 lg:grid-cols-[0.85fr_1.6fr]">
           {/* Available today */}
@@ -59,11 +61,18 @@ export default function PricingSection({ lang, pricing }: { lang: AppLang; prici
           <Reveal delay={0.08} className="rounded-[24px] border border-dashed border-black/15 p-5 dark:border-white/20 sm:p-7">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h3 className="font-display text-lg font-semibold text-ink dark:text-white">{pricing.planned.label}</h3>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
-                  <Clock size={12} aria-hidden />
-                  {pricing.planned.status}
-                </span>
+                <h3 className="font-display text-lg font-semibold text-ink dark:text-white">{BILLING_LIVE ? pricing.live.label : pricing.planned.label}</h3>
+                {BILLING_LIVE ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-light">
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald" />
+                    {pricing.live.status}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                    <Clock size={12} aria-hidden />
+                    {pricing.planned.status}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2.5">
                 <span className={`text-[13px] font-medium ${!annual ? "text-ink dark:text-white" : "text-ink/60 dark:text-white/55"}`} aria-hidden>
@@ -96,24 +105,26 @@ export default function PricingSection({ lang, pricing }: { lang: AppLang; prici
               {PLANS.map((plan, i) => {
                 const tier = pricing.tiers[i];
                 const amount = annual ? plan.annual : plan.monthly;
+                const savingPct =
+                  plan.monthly !== null && plan.annual !== null ? Math.round((1 - plan.annual / (plan.monthly * 12)) * 100) : null;
                 return (
                   <motion.article
-                    key={plan.name}
+                    key={plan.key}
                     initial={{ opacity: 0, y: 16 }}
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, margin: "-60px" }}
                     transition={{ duration: 0.5, delay: i * 0.08, ease: EASE }}
                     className="flex flex-col rounded-2xl bg-white p-5 ring-1 ring-black/[0.06] dark:bg-[#111318] dark:ring-white/[0.08]"
                   >
-                    <h4 className="font-display text-[15px] font-semibold text-ink dark:text-white">{plan.name}</h4>
+                    <h4 className="font-display text-[15px] font-semibold text-ink dark:text-white">{tier.name}</h4>
                     <p className="mt-1 min-h-[2.75rem] text-[12.5px] leading-snug text-ink/60 dark:text-white/55">{tier.description}</p>
                     <p className="mt-4 flex items-baseline gap-1 text-ink/80 dark:text-white/80">
                       <span className="font-display text-[1.8rem] font-semibold leading-none tracking-[-0.03em] tabular-nums">
                         {amount === null ? pricing.custom : formatPrice(lang, amount)}
                       </span>
-                      {amount !== null && <span className="text-[12.5px] text-ink/60 dark:text-white/55">{pricing.perMonth}</span>}
+                      {amount !== null && <span className="text-[12.5px] text-ink/60 dark:text-white/55">{annual ? pricing.perYear : pricing.perMonth}</span>}
                     </p>
-                    {annual && amount !== null && <p className="mt-1 text-[11px] text-ink/60 dark:text-white/55">{pricing.save}</p>}
+                    {annual && savingPct !== null && <p className="mt-1 text-[11px] text-ink/60 dark:text-white/55">{pricing.save.replace("{pct}", String(savingPct))}</p>}
                     <ul className="mb-5 mt-5 flex-1 space-y-2">
                       {tier.features.map((f) => (
                         <li key={f} className="flex items-start gap-2 text-[13px] leading-snug text-ink/70 dark:text-white/65">
@@ -129,6 +140,13 @@ export default function PricingSection({ lang, pricing }: { lang: AppLang; prici
                       >
                         {tier.cta}
                       </a>
+                    ) : BILLING_LIVE ? (
+                      <a
+                        href="/dashboard/billing"
+                        className="inline-flex items-center justify-center rounded-full bg-ink py-2.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric dark:bg-white dark:text-ink"
+                      >
+                        {pricing.choose}
+                      </a>
                     ) : (
                       <p className="rounded-full bg-ink/[0.04] py-2.5 text-center text-[12.5px] font-medium text-ink/60 dark:bg-white/[0.05] dark:text-white/55">
                         {pricing.notYet}
@@ -138,7 +156,7 @@ export default function PricingSection({ lang, pricing }: { lang: AppLang; prici
                 );
               })}
             </div>
-            <p className="mt-5 text-[12px] leading-relaxed text-ink/60 dark:text-white/55">{pricing.planned.note}</p>
+            <p className="mt-5 text-[12px] leading-relaxed text-ink/60 dark:text-white/55">{BILLING_LIVE ? pricing.live.note : pricing.planned.note}</p>
           </Reveal>
         </div>
       </div>

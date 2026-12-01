@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser } from '@/lib/workspace/authServer'
+import { documentRefusal, getWorkspaceUsage, quotaExceeded } from '@/lib/workspace/quota'
 
 // GET  /api/workspace/documents?folder_id=<uuid|root>  -> documents in a folder ('root' or omitted = top level)
 // POST /api/workspace/documents  -> { name, storage_key, mime_type?, size_bytes?, page_count?, folder_id? }
@@ -47,6 +48,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'storage_key must be within the caller’s own folder' }, { status: 400 })
   }
 
+  // The size counted against the plan's storage comes from Storage's own
+  // metadata, not from the client, so it cannot be under-reported.
+  const objectName = storageKey.slice(user.id.length + 1)
+  const { data: listed, error: listError } = await supabase.storage
+    .from('workspace-files')
+    .list(user.id, { search: objectName, limit: 10 })
+  if (listError) return NextResponse.json({ error: listError.message }, { status: 500 })
+  const stored = (listed ?? []).find((o) => o.name === objectName)
+  if (!stored) return NextResponse.json({ error: 'uploaded file not found' }, { status: 400 })
+  const sizeBytes = Number(stored.metadata?.size) || (typeof body.size_bytes === 'number' ? body.size_bytes : 0)
+
+  let usage
+  try {
+    usage = await getWorkspaceUsage(supabase, user.id)
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+  const refusal = documentRefusal(usage, sizeBytes)
+  if (refusal) {
+    // The bytes are already in Storage: remove them so a refused import leaves nothing behind.
+    await supabase.storage.from('workspace-files').remove([storageKey])
+    return quotaExceeded(refusal)
+  }
+
   const { data, error } = await supabase
     .from('workspace_documents')
     .insert({
@@ -55,7 +80,7 @@ export async function POST(req: NextRequest) {
       name,
       storage_key: storageKey,
       mime_type: body.mime_type || 'application/pdf',
-      size_bytes: typeof body.size_bytes === 'number' ? body.size_bytes : null,
+      size_bytes: sizeBytes || null,
       page_count: typeof body.page_count === 'number' ? body.page_count : null,
     })
     .select('*')

@@ -1,3 +1,4 @@
+import { limitsFor } from '@/lib/plans';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
@@ -40,9 +41,8 @@ export async function GET() {
       .eq('id', user.id)
       .single();
 
-    const allowedPlans = ['pro', 'super_pro'];
-    if (!profile || !allowedPlans.includes(profile.plan)) {
-      return NextResponse.json({ error: 'Pro Library richiede piano Pro o Super Pro' }, { status: 403 });
+    if (!profile || !limitsFor(profile.plan).proLibrary) {
+      return NextResponse.json({ error: 'La Pro Library è inclusa nei piani Studente e Fisio Pro', code: 'plan_required' }, { status: 403 });
     }
 
     const { data: categories, error: catError } = await adminSupabase

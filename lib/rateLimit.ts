@@ -47,6 +47,15 @@ export async function consumeHourly(
   key: string,
   limit: number,
 ): Promise<LimitResult> {
+  return consumeWindow(key, limit, WINDOW_MS);
+}
+
+/** Counts one request for `key` against `limit` per window of `windowMs` (e.g. a day for plan quotas). */
+export async function consumeWindow(
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<LimitResult> {
   const db = adminClient();
   if (!db) return "unavailable";
 
@@ -77,7 +86,7 @@ export async function consumeHourly(
     }
 
     const expired =
-      now.getTime() - new Date(row.window_start).getTime() > WINDOW_MS;
+      now.getTime() - new Date(row.window_start).getTime() > windowMs;
     if (!expired && row.request_count >= limit) return "limited";
 
     const next = expired
@@ -105,15 +114,18 @@ export async function consumeHourly(
 }
 
 /** Maps a limit result to the response that must be returned instead of doing the work, or null to proceed. */
-export function limitResponse(result: LimitResult): NextResponse | null {
+export function limitResponse(
+  result: LimitResult,
+  limited: { error?: string; code?: string; retryAfterSeconds?: number } = {},
+): NextResponse | null {
   if (result === "allowed") return null;
   if (result === "limited") {
     return NextResponse.json(
       {
-        error: "Too many requests. Please try again later.",
-        code: "rate_limited",
+        error: limited.error ?? "Too many requests. Please try again later.",
+        code: limited.code ?? "rate_limited",
       },
-      { status: 429, headers: { "Retry-After": "3600" } },
+      { status: 429, headers: { "Retry-After": String(limited.retryAfterSeconds ?? 3600) } },
     );
   }
   return NextResponse.json(

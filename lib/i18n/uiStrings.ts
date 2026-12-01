@@ -52,6 +52,7 @@ interface UiDict {
     schedule: string;
     profile: string;
     signOut: string;
+    billing: string;
     startFree: string;
     search: string;
     liveDemo: string;
@@ -1175,6 +1176,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       schedule: 'Agenda',
       profile: 'Profilo',
       signOut: 'Esci',
+      billing: 'Abbonamento',
       startFree: 'Inizia gratis',
       search: 'Cerca',
       liveDemo: 'Demo live',
@@ -2581,6 +2583,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       schedule: 'Schedule',
       profile: 'Profile',
       signOut: 'Sign out',
+      billing: 'Subscription',
       startFree: 'Start Free',
       search: 'Search',
       liveDemo: 'Live demo',
@@ -3987,6 +3990,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       schedule: 'Agenda',
       profile: 'Perfil',
       signOut: 'Cerrar sesión',
+      billing: 'Suscripción',
       startFree: 'Empieza gratis',
       search: 'Buscar',
       liveDemo: 'Demo en vivo',
@@ -5393,6 +5397,7 @@ export const UI_STRINGS: Record<AppLang, UiDict> = {
       schedule: 'Agenda',
       profile: 'Profil',
       signOut: 'Déconnexion',
+      billing: 'Abonnement',
       startFree: 'Essai gratuit',
       search: 'Rechercher',
       liveDemo: 'Démo en direct',

@@ -59,6 +59,20 @@ export default function ImportPdfButton({
 
     setStatus('uploading')
 
+    // Ask first whether the file fits the plan (document count and storage),
+    // so a refused file is never uploaded. The server checks again on save.
+    const quotaRes = await fetch('/api/workspace/quota', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ size_bytes: file.size }),
+    }).catch(() => null)
+    if (quotaRes && quotaRes.status === 403) {
+      const quotaJson = await quotaRes.json().catch(() => null)
+      setError(quotaJson?.error || ui.import.failed)
+      setStatus('error')
+      return
+    }
+
     const {
       data: { user },
     } = await supabase.auth.getUser()

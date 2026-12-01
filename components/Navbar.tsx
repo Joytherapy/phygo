@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { motion, useMotionValueEvent, useScroll, AnimatePresence } from "framer-motion";
-import { Menu, X, Moon, Sun, User, LogOut, Search, Globe, BookOpen, ListChecks } from "lucide-react";
+import { Menu, X, Moon, Sun, User, LogOut, Search, Globe, BookOpen, ListChecks, CreditCard } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import MagneticButton from "./MagneticButton";
@@ -507,6 +507,13 @@ export default function Navbar() {
                         <User size={14} />
                         {ui.nav.profile}
                       </a>
+                      <a
+                        href="/dashboard/billing"
+                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium text-ink/70 dark:text-white/70 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+                      >
+                        <CreditCard size={14} />
+                        {ui.nav.billing}
+                      </a>
                       {!isStudent && (
                         <a
                           href="/dashboard/workspace"
@@ -718,6 +725,18 @@ export default function Navbar() {
             >
               <User size={14} />
               {ui.nav.profile}
+            </a>
+          )}
+
+          {isDashboard && (
+            <a
+              href="/dashboard/billing"
+              onClick={() => setOpen(false)}
+              aria-current={pathname?.startsWith("/dashboard/billing") ? "page" : undefined}
+              className={mobileLinkClass(pathname?.startsWith("/dashboard/billing") ?? false)}
+            >
+              <CreditCard size={14} />
+              {ui.nav.billing}
             </a>
           )}
 
