@@ -167,12 +167,10 @@ export default function PageThumbnails({
     const list = listRef.current
     if (!list) return
 
-    // Which page slot the finger is over, from the layout (offsetTop), not
-    // from what is drawn there: pages gliding to their new place are
-    // transformed and must not change the answer.
-    // The slot is decided by the centre of the lifted page against the
-    // middle of each page, so a page swaps once the lifted one covers half
-    // of it, not as soon as the finger touches its edge.
+    // Which slot the lifted page is over: its centre against the middle of
+    // each page, from the layout (offsetTop), not from what is drawn there,
+    // since gliding pages are transformed. A page swaps once the lifted one
+    // covers half of it, not as soon as the finger touches its edge.
     const thumbAt = (p: Press) => {
       const r = list.getBoundingClientRect()
       const centre = p.y - p.dy + p.h / 2 - r.top + list.scrollTop
