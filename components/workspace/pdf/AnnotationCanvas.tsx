@@ -1,235 +1,110 @@
 'use client'
 
-// Freehand pen + straight-line/shape annotation layer for the PDF reader.
-// Sits directly above the <Page> as an absolutely-positioned SVG, using a
-// 0..1 viewBox so every stored coordinate is already normalized (matches the
-// highlight-overlay convention in PdfViewer.tsx) and survives zoom/fit-width
-// changes without any conversion on read. `vectorEffect="non-scaling-stroke"`
-// keeps stroke width in real screen pixels regardless of that 0..1 scaling.
+// Ink layer for PDF pages and notebook pages: pen, highlighter, line,
+// rectangle, ellipse and a partial eraser.
 //
-// PEN FIX (PHYGO Workspace UX/UI overhaul §4/§48-5): the previous version
-// tracked the stroke purely through React's onPointerMove/onPointerUp on the
-// <svg> element plus `setPointerCapture`. That is unreliable across
-// browsers/devices — Safari (desktop and iPadOS, i.e. exactly the Apple
-// Pencil case this brief calls out) has known inconsistencies delivering
-// captured pointer events back to an SVG element once the physical pointer
-// drifts outside its bounds mid-stroke, which reads to the user as "the pen
-// stops drawing" or "the line breaks". Fixed by attaching pointermove/
-// pointerup on `window` for the duration of a stroke instead of relying on
-// capture — window-level listeners keep receiving events regardless of what
-// element is physically under the pointer. `touch-action: none` plus
-// `preventDefault()` on pointerdown stop the browser from treating the
-// stroke as a scroll/selection gesture on touch and pen input.
+// REWRITE (Dec 2026, "writing on iPad works badly"). Built the way
+// GoodNotes-style web canvases do it, with iPad Safari + Apple Pencil as the
+// primary target:
 //
-// This never touches the original PDF — annotations are their own rows in
-// `workspace_annotations` (type 'stroke' | 'shape'), exactly like highlights.
+// INPUT
+//   - Pointer events only, with getCoalescedEvents() (every Pencil sample)
+//     and getPredictedEvents() where the browser has it (drawn, never saved).
+//   - Each gesture is locked to the pointerId that started it.
+//   - `touch-action: none` on the layer + non-passive touchstart/touchmove
+//     preventDefault, so Safari never scrolls, zooms, selects text or shows
+//     the loupe while writing.
+//   - PALM REJECTION (pencil-only mode, lib/workspace/pencilMode.ts, turned on
+//     by the first Pencil touch): a `touch` pointer never draws. A touch is
+//     treated as a palm, and ignored for its whole life, if it lands while
+//     the Pencil is down or within PALM_WINDOW_MS of Pencil activity
+//     (including Pencil hover), if it is large, or if the Pencil lands while
+//     it is down. Any other single finger scrolls the page — scrolling is
+//     done by this layer (with momentum), not by Safari, so a palm can never
+//     move the page under the pen.
 //
-// HIGHLIGHTER-AS-MARKER: the Highlighter tool is a freehand drag stroke —
-// same pointer-tracking path as the pen — rendered translucent with a
-// multiply/screen blend so it reads like a real marker dragged over the
-// page, on text, images or handwriting alike (not limited to selectable
-// PDF text). Stored as a 'stroke' annotation with `data.tool ===
-// 'highlighter'`; only the rendering differs from a pen stroke.
+// DRAWING
+//   - The live stroke is drawn on its own canvas (desynchronized context
+//     where supported), synchronously in the pointermove handler: no React
+//     state, no requestAnimationFrame hop, nothing else repainted.
+//   - Strokes are filled outlines from perfect-freehand: width follows Apple
+//     Pencil pressure (strokes saved with `ink: 'v2'`), smoothing/streamline
+//     remove hand jitter. Older strokes, mouse and finger strokes render at
+//     a uniform width, as before.
+//   - The SVG uses a pixel viewBox (kept in sync by a ResizeObserver) so the
+//     outlines are never stretched; stored coordinates stay normalized 0..1,
+//     so annotations survive zoom and resize.
+//   - A single tap saves a dot (the dot on an "i" used to be dropped).
+//   - The live stroke stays on screen until the saved one has rendered, so
+//     nothing blinks when the pen lifts.
 //
-// HIGHLIGHTER VISIBILITY FIX: two separate bugs made the highlighter read
-// as barely-there ("the colors don't show up well"):
-//   1. BLEND MODE WAS KEYED TO THE WRONG THING. The blend mode used to be
-//      `mix-blend-multiply dark:mix-blend-screen` — a Tailwind dark-MODE
-//      variant, i.e. it switched based on PHYGO's own UI theme. But a PDF
-//      page is opaque white basically always, independent of UI theme (see
-//      the PEN FIX note above) — so with the app in dark mode, every
-//      highlight on every PDF got SCREEN-blended onto a WHITE background,
-//      and screen-over-white is white regardless of the source color: the
-//      highlighter became functionally invisible. Fixed by driving the
-//      blend mode off the actual page/paper darkness (the new `pageIsDark`
-//      prop below), never off the app's own theme.
-//   2. THE COLORS THEMSELVES WERE TOO PALE. Multiply-blending a color over
-//      white lightens it further (result = 1 − opacity×(1 − color) per
-//      channel) — starting from an already-pale pastel left almost no
-//      visible difference from blank paper. HIGHLIGHT_COLORS (in
-//      lib/workspace/types.ts) now starts from genuinely saturated colors,
-//      and HIGHLIGHT_OPACITY below is tuned so the blended result still
-//      reads clearly as its color rather than as a faint tint.
-//
-// SMOOTHING (PHYGO Workspace, ink-quality pass): "the writing isn't smooth"
-// had two separate causes, both fixed here, and both apply to every
-// freehand stroke — live preview AND the persisted render, so what you see
-// while drawing is exactly what gets saved:
-//
-//   1. GEOMETRY — raw pointer samples were connected with straight `L`
-//      segments, which reads as visibly faceted/polygonal. `smoothPath()`
-//      now fits a Catmull-Rom spline through the sampled points and
-//      converts it to cubic Bézier segments: unlike a simple midpoint
-//      approximation, this passes exactly through every recorded point
-//      while keeping the tangent continuous across segments, which is what
-//      actually reads as "smooth, natural ink" rather than "smoothed
-//      polygon". `MIN_POINT_DISTANCE` still drops samples that barely moved
-//      from the last one, so pointer jitter doesn't inject near-duplicate
-//      points that would locally re-introduce tiny kinks.
-//
-//   2. MOTION/PERFORMANCE — a stroke used to call setState (and therefore
-//      re-render, including recomputing every OTHER annotation's smoothed
-//      path) on every single native pointermove event. Fixed two ways:
-//        - pointer moves are now batched to one flush per animation frame
-//          (`requestAnimationFrame`), using `PointerEvent.
-//          getCoalescedEvents()` to still capture every sample the browser
-//          delivered between frames.
-//        - the list of already-existing annotations is memoized (`useMemo`)
-//          so it is NOT recomputed on every one of those per-frame updates.
-//
-// SPEED/FLUIDITY PASS (PHYGO Workspace, "faster than GoodNotes"): even with
-// (1) and (2) above, the in-progress stroke still lived in `useState` —
-// meaning every animation frame during a stroke ran a full React re-render.
-// Fixed by taking the live preview OUT of React state entirely: the preview
-// <path>/<line>/<rect>/<ellipse> elements are refs, and `flushPending()`
-// writes straight to their DOM attributes (`el.setAttribute(...)`) every
-// animation frame — no `setState`, no re-render, no reconciliation, for the
-// entire duration of a stroke. React only re-enters the picture once, at
-// `finish()`, to persist the completed stroke as a real annotation. The
-// preview elements are always mounted (whichever one matches the current
-// `tool`) with degenerate/hidden initial geometry, so the refs are
-// guaranteed to exist by the time a stroke can start.
-//
-// REAL ERASER (adjustable size + actually partial): the eraser used to work
-// by rendering an invisible, thick "hit" path on top of every stroke/shape
-// and deleting the WHOLE annotation on click — so erasing necessarily took
-// the entire line, never just a piece of it, and had no size control at
-// all (a click either landed on the hit path or it didn't). Replaced with a
-// real drag-based eraser, matching how GoodNotes' eraser actually behaves:
-//   - The eraser tool now runs its own pointer-tracking session (separate
-//     from the drawing one above, since erasing doesn't create a stroke/
-//     shape) — a circular (elliptical in normalized-space, to account for a
-//     non-square viewBox scale) hit area of `eraserSize` on-screen pixels
-//     follows the pointer, sized by the new adjustable `eraserSize` prop.
-//   - For a freehand stroke, every ORIGINAL sampled point that falls inside
-//     the eraser's area as it passes over is individually removed — not the
-//     whole stroke. What's left is split into runs of surviving consecutive
-//     points; each run (if long enough to be a line at all) becomes its own
-//     new stroke annotation on release, so drawing a line and erasing its
-//     middle leaves two separate strokes behind, exactly like tearing a gap
-//     in it. A stroke that's touched but not fully covered keeps most of
-//     its shape; one that's fully covered simply disappears.
-//   - A shape (line/rect/ellipse) isn't split — geometrically that would be
-//     a much bigger feature for little real benefit — but is still deleted
-//     only once actually touched by the eraser's area (tested against
-//     sampled points along its outline), which is at least size-aware
-//     rather than an all-or-nothing single-pixel click.
-//   - Exactly like the drawing pass above, none of this touches React state
-//     while dragging: touched annotations' DOM elements are looked up via a
-//     ref registry (`annotationElRefs`) and mutated directly every frame
-//     (rewriting a stroke's `d` to its currently-surviving runs, or hiding
-//     a fully-touched shape), and the actual delete/recreate calls to the
-//     parent only fire once, on release. A per-annotation bounding-box
-//     cache (computed once per erase drag, not per frame) skips the
-//     expensive point-by-point test for anything nowhere near the eraser,
-//     so this stays fast even on a page with many strokes.
-//   - A soft circle outline follows the pointer whenever the eraser tool is
-//     active (even before you start dragging) so the adjustable size is
-//     actually visible, not just a number in the toolbar.
-//
-// LONG-STROKE FIX (PHYGO Workspace, "faster/more fluid than GoodNotes"):
-// even with the SPEED/FLUIDITY PASS above (no React state during a stroke),
-// the live preview still called `smoothPath(points)` on every single RAF
-// flush — and that function rebuilds the ENTIRE Catmull-Rom curve from
-// scratch every time, over the FULL point list so far. For a short flick
-// that's free; for a long continuous stroke (underlining a paragraph,
-// drawing a long diagram line — easily 200-500+ sampled points) each frame
-// got progressively more expensive as the stroke grew, so the pen would
-// visibly get LAGGIER the longer you kept drawing without lifting — exactly
-// the opposite of how a native app like GoodNotes feels (constant-time per
-// frame, however long the stroke runs).
-//
-// Fixed by baking the path incrementally instead of recomputing it: once a
-// point's Catmull-Rom segment has all four points it needs (i.e. two points
-// AFTER it have already arrived, so its true tangent is known), that
-// segment is computed exactly once and appended to a persistent `committedD`
-// string kept in the stroke's own state — never touched again. Only the
-// still-"provisional" tail (at most the last one or two segments, whose
-// final shape can still be nudged by the next incoming point) is recomputed
-// each frame. That makes every frame's cost O(1) regardless of how many
-// points the stroke has accumulated so far, instead of the old O(total
-// points so far). `catmullSegment()` below is the same math `smoothPath()`
-// already used, just factored out so both the incremental live-preview path
-// and the one-shot persisted-render path (smoothPath itself, used for
-// already-saved strokes and for the eraser's stroke-splitting rewrite,
-// neither of which run every animation frame) share one implementation.
+// Kept from the previous version: highlighter straight-line snap, partial
+// eraser (splits strokes, deletes touched shapes), eraser size cursor,
+// line/rect/ellipse tools. Annotations are rows in `workspace_annotations`;
+// the PDF itself is never modified.
 
-// IPAD / APPLE PENCIL PASS (Nov 2026, "writing works terribly"):
-//   1. PALM / MULTI-TOUCH: every listener used to accept ANY pointer. On an
-//      iPad the palm resting on the glass is its own touch pointer, and its
-//      pointermove events were mixed into the Pencil's stroke — the line
-//      jumped to the palm and back. Each gesture is now locked to the one
-//      pointerId that started it; other pointers are ignored.
-//   2. PENCIL-ONLY MODE (lib/workspace/pencilMode.ts): once a stylus is
-//      seen, a finger no longer draws — it scrolls the page natively and a
-//      palm can't start a stroke. A palm that landed first and started a
-//      stroke is discarded as soon as the Pencil touches down. Native
-//      non-passive touchstart/touchmove listeners preventDefault only for
-//      stylus touches, so the Pencil never scrolls the page while a finger
-//      still does (with momentum).
-//   3. FLICKER ON LIFT: the live preview was hidden the instant the pen
-//      lifted, but the saved stroke only appears after the parent's React
-//      render, so every finished stroke blinked off for a frame or more. The
-//      preview now stays visible until the new annotation is rendered.
-//   4. iOS TEXT SELECTION: Safari ignores unprefixed `user-select`, so a
-//      long press with the Pencil could start a selection / magnifier loupe
-//      mid-stroke. The canvas now uses `select-none` (prefixed by
-//      autoprefixer) and `-webkit-touch-callout: none`.
-//   5. The page rect is re-measured once per pointer event (not per
-//      coalesced sample), so the line stays glued to the paper even if the
-//      page scrolls under it.
-//
-// IPAD RETEST PASS (Dec 2026, "jumps, blinks and lags" on a real iPad):
-//   6. LAG: the live stroke was a <path> inside the same SVG as every saved
-//      stroke, on top of a paper whose ruled/grid background is a CSS
-//      gradient. Each frame Safari re-rasterised that whole area. The live
-//      stroke is now drawn on its own <canvas> layer (GPU-composited,
-//      `will-change`), so a frame only redraws one short path.
-//   7. BLINK: the live stroke was drawn at 85% opacity and the saved one at
-//      100%, so every stroke visibly changed darkness the moment the pen
-//      lifted. Both now use the same opacity.
-//   8. JUMPS: while the Pencil is down, every touchmove on the page is
-//      cancelled (a resting palm could otherwise pan or rubber-band the
-//      page mid-letter).
-
-import { useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 
-const MIN_DRAG = 0.004 // ignore near-zero drags (accidental clicks) in normalized units
+const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
 const DRAWING_TOOLS: AnnotationTool[] = ['pen', 'highlighter', 'line', 'rect', 'ellipse']
 const FREEHAND_TOOLS: AnnotationTool[] = ['pen', 'highlighter']
-const MIN_POINT_DISTANCE = 0.0015 // normalized units — filters mouse/trackpad jitter, not real motion
-const MIN_POINT_DISTANCE_SQ = MIN_POINT_DISTANCE * MIN_POINT_DISTANCE
-// See HIGHLIGHTER VISIBILITY FIX above — high enough that the multiply-
-// blended result still reads as a clear, saturated color rather than a
-// faint tint, low enough that text underneath stays legible.
+const MIN_POINT_PX = 0.4 // drop samples closer than this to the previous one
 const HIGHLIGHT_OPACITY = 0.6
+const PALM_WINDOW_MS = 500
+const PALM_CONTACT_PX = 40
 
+type Pt = { x: number; y: number; p: number } // normalized x/y + pressure
 type Point = { x: number; y: number }
 type Bbox = { minX: number; minY: number; maxX: number; maxY: number }
-
-// See JUMPS (point 8) above: while the Pencil is down nothing may pan the page.
-function blockTouchMove(e: TouchEvent) {
-  if (e.cancelable) e.preventDefault()
-}
+type Size = { w: number; h: number }
 
 function clamp01(n: number) {
   return Math.min(1, Math.max(0, n))
 }
 
-// HIGHLIGHTER STRAIGHT-LINE ASSIST (GoodNotes-style, per user request): a
-// highlighter is almost always used to mark a straight run of text — an
-// underline — so a drag that's already close to straight gets SNAPPED to a
-// perfectly straight segment instead of keeping the natural hand wobble a
-// freehand pen stroke is supposed to have. Only used for the highlighter
-// tool in finish() below; the pen keeps its full freehand fidelity.
-//
-// Measures the largest perpendicular distance from any sampled point to the
-// straight chord between the stroke's first and last point. A small amount
-// of deviation — relative to the stroke's own length, with a small absolute
-// floor so short strokes aren't judged too strictly — is treated as "trying
-// to draw straight" and snaps; a genuinely curved/zigzag drag is left alone.
+function blockEvent(e: Event) {
+  if (e.cancelable) e.preventDefault()
+}
+
+// --- stroke geometry ----------------------------------------------------
+
+function strokeOptions(width: number, pressured: boolean, last: boolean) {
+  return pressured
+    ? { size: width * 1.7, thinning: 0.55, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
+    : { size: width, thinning: 0, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
+}
+
+const avg = (a: number, b: number) => (a + b) / 2
+
+// perfect-freehand outline -> SVG path (quadratic midpoint form, as in the
+// library's README).
+function outlineToPath(points: number[][]): string {
+  const len = points.length
+  if (len < 4) return ''
+  let a = points[0]
+  let b = points[1]
+  const c = points[2]
+  let d = `M${a[0].toFixed(2)},${a[1].toFixed(2)} Q${b[0].toFixed(2)},${b[1].toFixed(2)} ${avg(b[0], c[0]).toFixed(2)},${avg(b[1], c[1]).toFixed(2)} T`
+  for (let i = 2, max = len - 1; i < max; i++) {
+    a = points[i]
+    b = points[i + 1]
+    d += `${avg(a[0], b[0]).toFixed(2)},${avg(a[1], b[1]).toFixed(2)} `
+  }
+  return d + 'Z'
+}
+
+function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink'>, size: Size, last = true): string {
+  if (!points.length || size.w === 0) return ''
+  const pressured = data.ink === 'v2' && data.tool !== 'highlighter'
+  const input = points.map((pt) => [pt[0] * size.w, pt[1] * size.h, pt[2] ?? 0.5])
+  return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last)))
+}
+
+// HIGHLIGHTER STRAIGHT-LINE ASSIST: a nearly straight marker drag snaps to a
+// straight segment (underlining text). The pen keeps full freehand.
 function isNearlyStraight(points: Point[]): boolean {
   if (points.length < 3) return true
   const p0 = points[0]
@@ -237,90 +112,25 @@ function isNearlyStraight(points: Point[]): boolean {
   const dx = p1.x - p0.x
   const dy = p1.y - p0.y
   const len = Math.hypot(dx, dy)
-  if (len < 0.002) return false // too short a drag to judge — keep it freehand
+  if (len < 0.002) return false
   let maxDev = 0
   for (let i = 1; i < points.length - 1; i++) {
     const t = ((points[i].x - p0.x) * dx + (points[i].y - p0.y) * dy) / (len * len)
-    const projX = p0.x + t * dx
-    const projY = p0.y + t * dy
-    const dist = Math.hypot(points[i].x - projX, points[i].y - projY)
+    const dist = Math.hypot(points[i].x - (p0.x + t * dx), points[i].y - (p0.y + t * dy))
     if (dist > maxDev) maxDev = dist
   }
   return maxDev < Math.max(0.004, len * 0.05)
 }
 
-// Catmull-Rom → cubic Bézier smoothing (see SMOOTHING/GEOMETRY note above).
-// Accepts either [x, y, pressure?] tuples (StrokeData.points' exact shape)
-// or {x, y} objects (the live in-progress point list) via a small normalizer.
-// Passes exactly through every sampled point while keeping the curve's
-// tangent continuous across segments (standard 1/6-tangent-scale Catmull-Rom
-// conversion), which is what makes freehand ink read as smooth rather than
-// as a "smoothed" but still visibly-cornered polyline.
-// One Catmull-Rom→Bézier segment from p1 to p2, using its neighbors p0/p3
-// for tangent info (see LONG-STROKE FIX above for why this is split out).
-function catmullSegment(p0: Point, p1: Point, p2: Point, p3: Point): string {
-  const c1x = p1.x + (p2.x - p0.x) / 6
-  const c1y = p1.y + (p2.y - p0.y) / 6
-  const c2x = p2.x - (p3.x - p1.x) / 6
-  const c2y = p2.y - (p3.y - p1.y) / 6
-  return ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`
-}
+// --- eraser helpers -----------------------------------------------------
 
-function smoothPath(rawPoints: Array<[number, number, number?] | Point>): string {
-  const pts: Point[] = rawPoints.map((p) => (Array.isArray(p) ? { x: p[0], y: p[1] } : p))
-  if (pts.length < 2) return ''
-  if (pts.length === 2) {
-    return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`
-  }
-
-  let d = `M ${pts[0].x} ${pts[0].y}`
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] ?? pts[i]
-    const p1 = pts[i]
-    const p2 = pts[i + 1]
-    const p3 = pts[i + 2] ?? p2
-    d += catmullSegment(p0, p1, p2, p3)
-  }
-  return d
-}
-
-function setLineAttrs(el: SVGLineElement, start: Point, end: Point) {
-  el.setAttribute('x1', String(start.x))
-  el.setAttribute('y1', String(start.y))
-  el.setAttribute('x2', String(end.x))
-  el.setAttribute('y2', String(end.y))
-}
-
-function setRectAttrs(el: SVGRectElement, start: Point, end: Point) {
-  el.setAttribute('x', String(Math.min(start.x, end.x)))
-  el.setAttribute('y', String(Math.min(start.y, end.y)))
-  el.setAttribute('width', String(Math.abs(end.x - start.x)))
-  el.setAttribute('height', String(Math.abs(end.y - start.y)))
-}
-
-function setEllipseAttrs(el: SVGEllipseElement, start: Point, end: Point) {
-  const w = Math.abs(end.x - start.x)
-  const h = Math.abs(end.y - start.y)
-  el.setAttribute('cx', String(Math.min(start.x, end.x) + w / 2))
-  el.setAttribute('cy', String(Math.min(start.y, end.y) + h / 2))
-  el.setAttribute('rx', String(w / 2))
-  el.setAttribute('ry', String(h / 2))
-}
-
-// --- REAL ERASER helpers (see note at top of file) --------------------
-
-// Splits a point list that may contain `null` "erased" gaps into runs of
-// consecutive surviving points, dropping any run too short to be a line.
-function splitRuns(points: Array<Point | null>): Point[][] {
-  const runs: Point[][] = []
-  let current: Point[] = []
+function splitRuns<T>(points: Array<T | null>): T[][] {
+  const runs: T[][] = []
+  let current: T[] = []
   for (const p of points) {
-    if (p) {
-      current.push(p)
-    } else if (current.length >= 2) {
-      runs.push(current)
-      current = []
-    } else {
+    if (p) current.push(p)
+    else {
+      if (current.length >= 2) runs.push(current)
       current = []
     }
   }
@@ -342,69 +152,60 @@ function strokeBbox(points: Array<[number, number, number?]>): Bbox {
   return { minX, minY, maxX, maxY }
 }
 
-function shapeBbox(data: ShapeAnnotationData): Bbox {
-  return {
-    minX: Math.min(data.x1, data.x2),
-    minY: Math.min(data.y1, data.y2),
-    maxX: Math.max(data.x1, data.x2),
-    maxY: Math.max(data.y1, data.y2),
-  }
+function shapeBbox(d: ShapeAnnotationData): Bbox {
+  return { minX: Math.min(d.x1, d.x2), minY: Math.min(d.y1, d.y2), maxX: Math.max(d.x1, d.x2), maxY: Math.max(d.y1, d.y2) }
 }
 
-// Cheap early-out: is the eraser (expanded by its own radius) anywhere near
-// this annotation's bounding box? Lets a page with many strokes skip the
-// expensive point-by-point test for everything the eraser isn't near.
-function bboxNear(b: Bbox, p: Point, rx: number, ry: number): boolean {
+function bboxNear(b: Bbox, p: Point, rx: number, ry: number) {
   return p.x + rx >= b.minX && p.x - rx <= b.maxX && p.y + ry >= b.minY && p.y - ry <= b.maxY
 }
 
-function withinEllipse(p: Point, center: Point, rx: number, ry: number): boolean {
-  const dx = (p.x - center.x) / rx
-  const dy = (p.y - center.y) / ry
+function withinEllipse(p: Point, c: Point, rx: number, ry: number) {
+  const dx = (p.x - c.x) / rx
+  const dy = (p.y - c.y) / ry
   return dx * dx + dy * dy <= 1
 }
 
-// A coarse set of points along a shape's own outline, used to test whether
-// the eraser's area actually touches it (see REAL ERASER note — shapes are
-// deleted whole, but only once genuinely touched, not on a single-pixel
-// click).
-function shapeSamplePoints(data: ShapeAnnotationData): Point[] {
-  if (data.kind === 'line') {
-    return [
-      { x: data.x1, y: data.y1 },
-      { x: data.x2, y: data.y2 },
-      { x: (data.x1 + data.x2) / 2, y: (data.y1 + data.y2) / 2 },
-    ]
-  }
-  const x = Math.min(data.x1, data.x2)
-  const y = Math.min(data.y1, data.y2)
-  const w = Math.abs(data.x2 - data.x1)
-  const h = Math.abs(data.y2 - data.y1)
-  if (data.kind === 'rect') {
+function shapeSamplePoints(d: ShapeAnnotationData): Point[] {
+  if (d.kind === 'line') {
     const pts: Point[] = []
-    const STEPS = 8
-    for (let i = 0; i <= STEPS; i++) {
-      const t = i / STEPS
-      pts.push({ x: x + t * w, y })
-      pts.push({ x: x + t * w, y: y + h })
-      pts.push({ x, y: y + t * h })
-      pts.push({ x: x + w, y: y + t * h })
+    for (let i = 0; i <= 8; i++) pts.push({ x: d.x1 + ((d.x2 - d.x1) * i) / 8, y: d.y1 + ((d.y2 - d.y1) * i) / 8 })
+    return pts
+  }
+  const x = Math.min(d.x1, d.x2)
+  const y = Math.min(d.y1, d.y2)
+  const w = Math.abs(d.x2 - d.x1)
+  const h = Math.abs(d.y2 - d.y1)
+  const pts: Point[] = []
+  if (d.kind === 'rect') {
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8
+      pts.push({ x: x + t * w, y }, { x: x + t * w, y: y + h }, { x, y: y + t * h }, { x: x + w, y: y + t * h })
     }
     return pts
   }
-  // ellipse
-  const cx = x + w / 2
-  const cy = y + h / 2
-  const rx = w / 2
-  const ry = h / 2
-  const pts: Point[] = []
-  const STEPS = 16
-  for (let i = 0; i < STEPS; i++) {
-    const a = (i / STEPS) * Math.PI * 2
-    pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) })
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2
+    pts.push({ x: x + w / 2 + (w / 2) * Math.cos(a), y: y + h / 2 + (h / 2) * Math.sin(a) })
   }
   return pts
 }
+
+function findScrollParent(el: Element | null): HTMLElement | null {
+  let node = el?.parentElement ?? null
+  while (node && node !== document.body) {
+    const style = getComputedStyle(node)
+    const scrollY = /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight
+    const scrollX = /(auto|scroll)/.test(style.overflowX) && node.scrollWidth > node.clientWidth
+    if (scrollY || scrollX) return node
+    node = node.parentElement
+  }
+  return (document.scrollingElement as HTMLElement) ?? null
+}
+
+type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point }
+type EraseGesture = { kind: 'erase'; pointerId: number; pointerType: string }
+type PanGesture = { kind: 'pan'; pointerId: number; el: HTMLElement; lastX: number; lastY: number; samples: Array<{ t: number; x: number; y: number }> }
 
 export default function AnnotationCanvas({
   annotations,
@@ -424,370 +225,274 @@ export default function AnnotationCanvas({
   onCreateStroke: (data: StrokeData) => void
   onCreateShape: (data: ShapeAnnotationData) => void
   onDelete: (id: string) => void
-  /** Is the underlying page/paper dark? Picks the highlighter's blend mode
-   *  (see HIGHLIGHTER blend-mode note above) — NOT the app's own light/dark
-   *  theme, which is unrelated to the page being annotated. Defaults false:
-   *  a PDF page is opaque white essentially always, regardless of PHYGO's
-   *  UI theme (see the PEN FIX note at the top of this file), so PdfViewer
-   *  never needs to pass this. NotebookPageView passes its paper's own
-   *  computed darkness. */
+  /** Is the paper dark? Picks the highlighter blend mode (not the app theme). */
   pageIsDark?: boolean
-  /** On-screen DIAMETER (px) of the eraser's circular hit area — see the
-   *  REAL ERASER note above. Adjustable from the toolbar. */
+  /** On-screen diameter (px) of the eraser. */
   eraserSize?: number
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
-  // The four possible live-preview elements — see SPEED/FLUIDITY PASS above.
-  // Exactly one is relevant for the current `tool`; all four stay mounted
-  // (hidden) so their refs are always ready before a stroke can start.
-  // Live freehand stroke: drawn on its own canvas layer (see LAG above).
-  const inkCanvasRef = useRef<HTMLCanvasElement>(null)
-  const inkSizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 0, h: 0, dpr: 1 })
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null)
   const linePreviewRef = useRef<SVGLineElement>(null)
   const rectPreviewRef = useRef<SVGRectElement>(null)
   const ellipsePreviewRef = useRef<SVGEllipseElement>(null)
-  const eraserCursorRef = useRef<SVGEllipseElement>(null)
+  const eraserCursorRef = useRef<SVGCircleElement>(null)
+  const annotationElRefs = useRef<Map<string, SVGGraphicsElement>>(new Map())
 
-  // Mutable in-progress-stroke state for the window-level listeners below,
-  // which are attached once per stroke and must always see the latest value
-  // without re-subscribing on every pointer move (that would drop frames).
-  // Never fed to React state — see SPEED/FLUIDITY PASS above — so `points`
-  // is mutated in place rather than copied on every accepted sample.
-  // `committedD`/`segCommitted` are the LONG-STROKE FIX's incremental-build
-  // state for the freehand case (unused/left at their initial values for
-  // line/rect/ellipse, which don't need it — see flushPending below).
-  const stateRef = useRef<{
-    start: Point
-    points: Point[]
-    tool: AnnotationTool
-    committedD: string
-    segCommitted: number
-    color: string
-    width: number
-  } | null>(null)
-  // Coalesced points collected since the last animation-frame flush — see
-  // the MOTION/PERFORMANCE note above.
-  const pendingPointsRef = useRef<Point[]>([])
-  const rafRef = useRef<number | null>(null)
-
-  // See IPAD / APPLE PENCIL PASS above: the pointer that owns the current
-  // gesture (draw or erase), its type, and the page rect measured once at
-  // pointerdown.
-  const activePointerRef = useRef<{ id: number; type: string; mode: 'draw' | 'erase' } | null>(null)
-  const gestureRectRef = useRef<DOMRect | null>(null)
-  // True between a finished freehand stroke and the render that shows it as
-  // a saved annotation — see FLICKER ON LIFT above.
-  const previewAwaitingCommitRef = useRef(false)
+  const [size, setSize] = useState<Size>({ w: 0, h: 0 })
+  const sizeRef = useRef<Size>({ w: 0, h: 0 })
+  const rectRef = useRef<DOMRect | null>(null)
   const { pencilOnly } = usePencilMode()
 
-  // Window listeners must be the SAME function on add and remove, even if
-  // this component re-renders mid-gesture (it does: e.g. the first Pencil
-  // touch flips pencil-only mode). These stable wrappers always call the
-  // latest render's handler, so nothing is ever left attached twice.
-  type WinHandler = (e: PointerEvent) => void
-  const latestHandlersRef = useRef<{ move: WinHandler; up: WinHandler; eraseMove: WinHandler; eraseUp: WinHandler } | null>(null)
-  const stableHandlers = useRef({
-    move: (e: PointerEvent) => latestHandlersRef.current?.move(e),
-    up: (e: PointerEvent) => latestHandlersRef.current?.up(e),
-    eraseMove: (e: PointerEvent) => latestHandlersRef.current?.eraseMove(e),
-    eraseUp: (e: PointerEvent) => latestHandlersRef.current?.eraseUp(e),
-  }).current
+  const drawRef = useRef<DrawGesture | null>(null)
+  const eraseRef = useRef<EraseGesture | null>(null)
+  const panRef = useRef<PanGesture | null>(null)
+  const palmIdsRef = useRef<Set<number>>(new Set())
+  const lastPenAtRef = useRef(0)
+  const momentumRef = useRef<number | null>(null)
+  const awaitingCommitRef = useRef(false)
 
-  // --- REAL ERASER state (see note at top of file) ---
-  // Direct-DOM registry of every rendered stroke/shape element, keyed by
-  // annotation id, so the eraser drag can rewrite/hide the right element
-  // every frame without going through React.
-  const annotationElRefs = useRef<Map<string, SVGGraphicsElement>>(new Map())
-  const eraseTouchedStrokesRef = useRef<Map<string, { points: Array<Point | null>; original: StrokeData }>>(new Map())
-  const eraseTouchedShapeIdsRef = useRef<Set<string>>(new Set())
-  const eraseBboxCacheRef = useRef<Map<string, Bbox>>(new Map())
-  const erasePendingRef = useRef<Point[]>([])
-  const eraseRafRef = useRef<number | null>(null)
+  const eraseTouchedStrokesRef = useRef<Map<string, { points: Array<[number, number, number?] | null>; original: StrokeData }>>(new Map())
+  const eraseTouchedShapesRef = useRef<Set<string>>(new Set())
+  const eraseBboxRef = useRef<Map<string, Bbox>>(new Map())
 
   const isDrawingTool = DRAWING_TOOLS.includes(tool)
   const eraserActive = tool === 'eraser'
+  const active = isDrawingTool || eraserActive
 
-  const toNormalized = (clientX: number, clientY: number): Point | null => {
-    const rect = gestureRectRef.current ?? svgRef.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0 || rect.height === 0) return null
-    return { x: clamp01((clientX - rect.left) / rect.width), y: clamp01((clientY - rect.top) / rect.height) }
-  }
+  // Latest props for the window-level handlers (which are attached once).
+  const propsRef = useRef({ annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, eraserSize })
+  propsRef.current = { annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, eraserSize }
 
-  // Applies whatever points have accumulated in `pendingPointsRef` since the
-  // last frame straight to the relevant preview element's DOM attributes —
-  // no React state, no re-render (see SPEED/FLUIDITY PASS above).
-  // --- live ink canvas (see LAG above) ---
-  const prepareInkCanvas = (rect: DOMRect) => {
-    const canvas = inkCanvasRef.current
+  // --- sizing ---------------------------------------------------------------
+
+  const syncCanvasSize = (w: number, h: number) => {
+    const canvas = canvasRef.current
     if (!canvas) return
     const dpr = Math.min(window.devicePixelRatio || 1, 3)
-    const w = rect.width
-    const h = rect.height
     const pw = Math.round(w * dpr)
     const ph = Math.round(h * dpr)
     if (canvas.width !== pw || canvas.height !== ph) {
       canvas.width = pw
       canvas.height = ph
+      ctxRef.current = null
     }
-    inkSizeRef.current = { w, h, dpr }
+    if (!ctxRef.current) {
+      const ctx = (canvas.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) ||
+        canvas.getContext('2d')) as CanvasRenderingContext2D | null
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctxRef.current = ctx
+    }
   }
 
-  const clearInk = () => {
-    const canvas = inkCanvasRef.current
-    const ctx = canvas?.getContext('2d')
+  useLayoutEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const apply = () => {
+      const r = svg.getBoundingClientRect()
+      const w = svg.clientWidth || r.width
+      const h = svg.clientHeight || r.height
+      if (w === sizeRef.current.w && h === sizeRef.current.h) return
+      sizeRef.current = { w, h }
+      setSize({ w, h })
+      syncCanvasSize(w, h)
+    }
+    apply()
+    const ro = new ResizeObserver(apply)
+    ro.observe(svg)
+    return () => ro.disconnect()
+  }, [])
+
+  const measure = () => {
+    const r = svgRef.current?.getBoundingClientRect() ?? null
+    rectRef.current = r
+    return r
+  }
+
+  const toNorm = (clientX: number, clientY: number): Point | null => {
+    const r = rectRef.current
+    if (!r || r.width === 0 || r.height === 0) return null
+    return { x: clamp01((clientX - r.left) / r.width), y: clamp01((clientY - r.top) / r.height) }
+  }
+
+  const toPx = (p: Point): Point => ({ x: p.x * sizeRef.current.w, y: p.y * sizeRef.current.h })
+
+  // --- live ink canvas ------------------------------------------------------
+
+  const clearLive = () => {
+    const canvas = canvasRef.current
+    const ctx = ctxRef.current
     if (!canvas || !ctx) return
+    ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.restore()
   }
 
-  // `d` is in CSS pixels of the page (see toPx below).
-  const drawInk = (d: string, strokeColor: string, strokeWidth: number) => {
-    const canvas = inkCanvasRef.current
-    const ctx = canvas?.getContext('2d')
-    if (!canvas || !ctx || !d) return
-    const { dpr } = inkSizeRef.current
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.strokeStyle = strokeColor
-    ctx.lineWidth = strokeWidth
-    ctx.stroke(new Path2D(d))
+  const drawLive = (g: DrawGesture, predicted: Pt[] = []) => {
+    const ctx = ctxRef.current
+    if (!ctx) return
+    const pressured = g.pointerType === 'pen' && g.tool === 'pen'
+    const pts = predicted.length ? g.points.concat(predicted) : g.points
+    const d = strokePath(
+      pts.map((q): [number, number, number] => [q.x, q.y, q.p]),
+      { tool: g.tool as StrokeData['tool'], width: g.width, ink: pressured ? 'v2' : undefined },
+      sizeRef.current,
+      false
+    )
+    clearLive()
+    if (!d) return
+    ctx.fillStyle = g.color
+    ctx.fill(new Path2D(d))
   }
 
-  const toPx = (p: Point): Point => ({ x: p.x * inkSizeRef.current.w, y: p.y * inkSizeRef.current.h })
-
-  const flushPending = () => {
-    rafRef.current = null
-    const state = stateRef.current
-    const pending = pendingPointsRef.current
-    pendingPointsRef.current = []
-    if (!state || pending.length === 0) return
-
-    if (FREEHAND_TOOLS.includes(state.tool)) {
-      const points = state.points
-      for (const p of pending) {
-        const last = points[points.length - 1]
-        const dx = p.x - last.x
-        const dy = p.y - last.y
-        // Drop samples that barely moved from the last recorded point — see
-        // the SMOOTHING note at the top of this file. Only affects
-        // mid-stroke sampling density, never the stroke's start (always
-        // recorded on pointerdown) or its overall extent.
-        if (dx * dx + dy * dy < MIN_POINT_DISTANCE_SQ) continue
-        points.push(p)
-      }
-
-      // See LONG-STROKE FIX above. Below 3 points, mirror smoothPath()'s own
-      // small-N special cases exactly (so the live preview never visibly
-      // differs from what finish() will persist); at 3+ points, bake
-      // permanently-settled segments once and only recompute the short
-      // still-provisional tail every frame.
-      // Same Catmull-Rom geometry as the saved stroke, built in page pixels
-      // for the canvas (see LAG above).
-      if (points.length < 3) {
-        drawInk(smoothPath(points.map(toPx)), state.color, state.width)
-      } else {
-        while (points.length - state.segCommitted >= 3) {
-          const i = state.segCommitted
-          const p0 = points[i - 1] ?? points[i]
-          const p1 = points[i]
-          const p2 = points[i + 1]
-          const p3 = points[i + 2]
-          state.committedD += catmullSegment(toPx(p0), toPx(p1), toPx(p2), toPx(p3))
-          state.segCommitted++
-        }
-        let tail = ''
-        for (let i = state.segCommitted; i <= points.length - 2; i++) {
-          const p0 = points[i - 1] ?? points[i]
-          const p1 = points[i]
-          const p2 = points[i + 1]
-          const p3 = points[i + 2] ?? p2
-          tail += catmullSegment(toPx(p0), toPx(p1), toPx(p2), toPx(p3))
-        }
-        drawInk(state.committedD + tail, state.color, state.width)
-      }
-    } else {
-      const end = pending[pending.length - 1]
-      state.points[1] = end
-      if (state.tool === 'line' && linePreviewRef.current) {
-        setLineAttrs(linePreviewRef.current, state.start, end)
-      } else if (state.tool === 'rect' && rectPreviewRef.current) {
-        setRectAttrs(rectPreviewRef.current, state.start, end)
-      } else if (state.tool === 'ellipse' && ellipsePreviewRef.current) {
-        setEllipseAttrs(ellipsePreviewRef.current, state.start, end)
-      }
+  const hideShapePreviews = () => {
+    for (const el of [linePreviewRef.current, rectPreviewRef.current, ellipsePreviewRef.current]) {
+      if (el) el.style.display = 'none'
     }
   }
 
-  const hidePreviews = () => {
-    clearInk()
-    if (linePreviewRef.current) linePreviewRef.current.style.display = 'none'
-    if (rectPreviewRef.current) rectPreviewRef.current.style.display = 'none'
-    if (ellipsePreviewRef.current) ellipsePreviewRef.current.style.display = 'none'
+  const updateShapePreview = (g: DrawGesture) => {
+    const a = toPx(g.start)
+    const b = toPx(g.end)
+    if (g.tool === 'line' && linePreviewRef.current) {
+      const el = linePreviewRef.current
+      el.setAttribute('x1', String(a.x))
+      el.setAttribute('y1', String(a.y))
+      el.setAttribute('x2', String(b.x))
+      el.setAttribute('y2', String(b.y))
+      el.style.display = ''
+    } else if (g.tool === 'rect' && rectPreviewRef.current) {
+      const el = rectPreviewRef.current
+      el.setAttribute('x', String(Math.min(a.x, b.x)))
+      el.setAttribute('y', String(Math.min(a.y, b.y)))
+      el.setAttribute('width', String(Math.abs(b.x - a.x)))
+      el.setAttribute('height', String(Math.abs(b.y - a.y)))
+      el.style.display = ''
+    } else if (g.tool === 'ellipse' && ellipsePreviewRef.current) {
+      const el = ellipsePreviewRef.current
+      el.setAttribute('cx', String((a.x + b.x) / 2))
+      el.setAttribute('cy', String((a.y + b.y) / 2))
+      el.setAttribute('rx', String(Math.abs(b.x - a.x) / 2))
+      el.setAttribute('ry', String(Math.abs(b.y - a.y) / 2))
+      el.style.display = ''
+    }
   }
 
-  const finish = () => {
-    // Apply any still-pending coalesced points before reading the final
-    // list, so the last few samples before pointerup are never dropped.
-    if (rafRef.current != null) {
-      cancelAnimationFrame(rafRef.current)
-      flushPending()
-    }
+  // --- drawing gesture ------------------------------------------------------
 
-    const state = stateRef.current
-    stateRef.current = null
-    pendingPointsRef.current = []
-    activePointerRef.current = null
-    gestureRectRef.current = null
-    window.removeEventListener('pointermove', stableHandlers.move)
-    window.removeEventListener('pointerup', stableHandlers.up)
-    window.removeEventListener('pointercancel', stableHandlers.up)
-    document.removeEventListener('touchmove', blockTouchMove)
-    if (!state) {
-      hidePreviews()
+  const pushSample = (g: DrawGesture, clientX: number, clientY: number, pressure: number) => {
+    const n = toNorm(clientX, clientY)
+    if (!n) return
+    if (!FREEHAND_TOOLS.includes(g.tool)) {
+      g.end = n
       return
     }
+    const last = g.points[g.points.length - 1]
+    if (last) {
+      const dx = (n.x - last.x) * sizeRef.current.w
+      const dy = (n.y - last.y) * sizeRef.current.h
+      if (dx * dx + dy * dy < MIN_POINT_PX * MIN_POINT_PX) return
+    }
+    g.points.push({ x: n.x, y: n.y, p: g.pointerType === 'pen' ? Math.max(0.05, pressure || 0.5) : 0.5 })
+  }
 
-    const { start, points, tool: activeTool } = state
-    if (FREEHAND_TOOLS.includes(activeTool)) {
-      if (points.length < 2) {
-        hidePreviews()
+  const endDraw = (save: boolean) => {
+    const g = drawRef.current
+    drawRef.current = null
+    document.removeEventListener('touchmove', blockEvent)
+    hideShapePreviews()
+    if (!g) return
+    const p = propsRef.current
+
+    if (FREEHAND_TOOLS.includes(g.tool)) {
+      if (!save || g.points.length === 0) {
+        clearLive()
         return
       }
-      // See HIGHLIGHTER STRAIGHT-LINE ASSIST above — the pen is untouched,
-      // only the highlighter snaps.
-      const snapped = activeTool === 'highlighter' && isNearlyStraight(points)
-      const finalPoints = snapped ? [points[0], points[points.length - 1]] : points
+      let pts = g.points
+      if (pts.length === 1) pts = [pts[0], { ...pts[0] }] // a dot
+      const snapped = g.tool === 'highlighter' && pts.length > 2 && isNearlyStraight(pts)
       if (snapped) {
-        // The preview must show what is saved, not the wobbly original.
-        hidePreviews()
+        pts = [pts[0], pts[pts.length - 1]]
+        clearLive()
       } else {
-        // FLICKER ON LIFT: keep the preview up until the saved stroke renders.
-        previewAwaitingCommitRef.current = true
+        drawLive(g) // final, without predicted points
+        awaitingCommitRef.current = true // cleared once the saved stroke renders
       }
-      onCreateStroke({ tool: activeTool as 'pen' | 'highlighter', color, width, points: finalPoints.map((p): [number, number] => [p.x, p.y]) })
+      const pressured = g.pointerType === 'pen' && g.tool === 'pen'
+      const data: StrokeData = {
+        tool: g.tool as 'pen' | 'highlighter',
+        color: g.color,
+        width: g.width,
+        points: pts.map((q): [number, number, number?] =>
+          pressured ? [+q.x.toFixed(5), +q.y.toFixed(5), +q.p.toFixed(3)] : [+q.x.toFixed(5), +q.y.toFixed(5)]
+        ),
+      }
+      if (pressured) data.ink = 'v2'
+      p.onCreateStroke(data)
       return
     }
 
-    hidePreviews()
-    const end = points[1] || start
-    const dx = Math.abs(end.x - start.x)
-    const dy = Math.abs(end.y - start.y)
-    if (dx < MIN_DRAG && dy < MIN_DRAG) return // treat as an accidental click, not a shape
-
-    const kind = activeTool === 'line' ? 'line' : activeTool === 'rect' ? 'rect' : activeTool === 'ellipse' ? 'ellipse' : null
+    if (!save) return
+    const dx = Math.abs(g.end.x - g.start.x)
+    const dy = Math.abs(g.end.y - g.start.y)
+    if (dx < MIN_DRAG && dy < MIN_DRAG) return
+    const kind = g.tool === 'line' ? 'line' : g.tool === 'rect' ? 'rect' : g.tool === 'ellipse' ? 'ellipse' : null
     if (!kind) return
-    onCreateShape({ kind, x1: start.x, y1: start.y, x2: end.x, y2: end.y, color, width })
+    p.onCreateShape({ kind, x1: g.start.x, y1: g.start.y, x2: g.end.x, y2: g.end.y, color: g.color, width: g.width })
   }
 
-  // Abandons the current stroke without saving it (a palm that started a
-  // stroke before the Pencil touched down, or a second finger landing).
-  const cancelStroke = () => {
-    if (rafRef.current != null) cancelAnimationFrame(rafRef.current)
-    rafRef.current = null
-    stateRef.current = null
-    pendingPointsRef.current = []
-    activePointerRef.current = null
-    gestureRectRef.current = null
-    window.removeEventListener('pointermove', stableHandlers.move)
-    window.removeEventListener('pointerup', stableHandlers.up)
-    window.removeEventListener('pointercancel', stableHandlers.up)
-    document.removeEventListener('touchmove', blockTouchMove)
-    hidePreviews()
-  }
+  // --- eraser gesture -------------------------------------------------------
 
-  const handleWindowMove = (e: PointerEvent) => {
-    if (!stateRef.current) return
-    if (activePointerRef.current && e.pointerId !== activePointerRef.current.id) return
-    // Re-measure once per event: if the page scrolled, the line must stay
-    // on the paper rather than jump (see point 5 above).
-    gestureRectRef.current = svgRef.current?.getBoundingClientRect() ?? gestureRectRef.current
-    // getCoalescedEvents() returns every raw sample the OS/browser batched
-    // since the last dispatched event (can be several on a fast stylus
-    // stroke) — collecting all of them keeps full curve fidelity even
-    // though we only flush to the DOM once per animation frame.
-    const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
-    const source = events.length > 0 ? events : [e]
-    for (const evt of source) {
-      const p = toNormalized(evt.clientX, evt.clientY)
-      if (p) pendingPointsRef.current.push(p)
-    }
-    if (rafRef.current == null) {
-      rafRef.current = requestAnimationFrame(flushPending)
-    }
-  }
-
-  const handleWindowUp = (e: PointerEvent) => {
-    if (activePointerRef.current && e.pointerId !== activePointerRef.current.id) return
-    finish()
-  }
-
-  // --- REAL ERASER handlers (see note at top of file) ---
-
-  // Runs the actual hit-test + live visual update for one batch of eraser
-  // samples (a single point at pointerdown, or several coalesced samples
-  // per animation frame while dragging). Reads `annotations` (the current
-  // prop) directly rather than a snapshot, since it doesn't change mid-drag
-  // in practice (no other create/delete happens while erasing).
-  const processEraseSamples = (samples: Point[]) => {
-    const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0 || rect.height === 0 || samples.length === 0) return
-    const rx = eraserSize / 2 / rect.width
-    const ry = eraserSize / 2 / rect.height
-
-    for (const a of annotations) {
+  const eraseAt = (samples: Point[]) => {
+    const r = rectRef.current
+    if (!r || r.width === 0 || samples.length === 0) return
+    const { annotations: anns, eraserSize: es } = propsRef.current
+    const rx = es / 2 / r.width
+    const ry = es / 2 / r.height
+    for (const a of anns) {
       if (a.type === 'stroke') {
         const data = a.data as StrokeData
-        if (!data.points || data.points.length < 2) continue
-
-        let bbox = eraseBboxCacheRef.current.get(a.id)
+        if (!data.points?.length) continue
+        let bbox = eraseBboxRef.current.get(a.id)
         if (!bbox) {
           bbox = strokeBbox(data.points)
-          eraseBboxCacheRef.current.set(a.id, bbox)
+          eraseBboxRef.current.set(a.id, bbox)
         }
         if (!samples.some((s) => bboxNear(bbox!, s, rx, ry))) continue
-
         let working = eraseTouchedStrokesRef.current.get(a.id)
         if (!working) {
-          working = { points: data.points.map((pt): Point => ({ x: pt[0], y: pt[1] })), original: data }
+          working = { points: data.points.slice(), original: data }
           eraseTouchedStrokesRef.current.set(a.id, working)
         }
-
         let changed = false
         for (let i = 0; i < working.points.length; i++) {
           const wp = working.points[i]
           if (!wp) continue
-          for (const s of samples) {
-            if (withinEllipse(wp, s, rx, ry)) {
-              working.points[i] = null
-              changed = true
-              break
-            }
+          if (samples.some((s) => withinEllipse({ x: wp[0], y: wp[1] }, s, rx, ry))) {
+            working.points[i] = null
+            changed = true
           }
         }
         if (changed) {
-          const el = annotationElRefs.current.get(a.id) as SVGPathElement | undefined
+          const el = annotationElRefs.current.get(a.id)
           if (el) {
             const runs = splitRuns(working.points)
-            el.setAttribute('d', runs.map((run) => smoothPath(run)).join(' '))
+            el.setAttribute('d', runs.map((run) => strokePath(run, data, sizeRef.current)).join(' '))
           }
         }
       } else if (a.type === 'shape') {
-        if (eraseTouchedShapeIdsRef.current.has(a.id)) continue
+        if (eraseTouchedShapesRef.current.has(a.id)) continue
         const data = a.data as ShapeAnnotationData
-
-        let bbox = eraseBboxCacheRef.current.get(a.id)
+        let bbox = eraseBboxRef.current.get(a.id)
         if (!bbox) {
           bbox = shapeBbox(data)
-          eraseBboxCacheRef.current.set(a.id, bbox)
+          eraseBboxRef.current.set(a.id, bbox)
         }
         if (!samples.some((s) => bboxNear(bbox!, s, rx, ry))) continue
-
-        const touched = shapeSamplePoints(data).some((sp) => samples.some((s) => withinEllipse(sp, s, rx, ry)))
-        if (touched) {
-          eraseTouchedShapeIdsRef.current.add(a.id)
+        if (shapeSamplePoints(data).some((sp) => samples.some((s) => withinEllipse(sp, s, rx, ry)))) {
+          eraseTouchedShapesRef.current.add(a.id)
           const el = annotationElRefs.current.get(a.id)
           if (el) el.style.display = 'none'
         }
@@ -795,437 +500,381 @@ export default function AnnotationCanvas({
     }
   }
 
-  const flushErase = () => {
-    eraseRafRef.current = null
-    const pending = erasePendingRef.current
-    erasePendingRef.current = []
-    if (pending.length > 0) processEraseSamples(pending)
-  }
-
-  const finishErase = () => {
-    if (eraseRafRef.current != null) {
-      cancelAnimationFrame(eraseRafRef.current)
-      flushErase()
-    }
-    window.removeEventListener('pointermove', stableHandlers.eraseMove)
-    window.removeEventListener('pointerup', stableHandlers.eraseUp)
-    window.removeEventListener('pointercancel', stableHandlers.eraseUp)
-    activePointerRef.current = null
-    gestureRectRef.current = null
-
-    // Commit: shapes that were touched are deleted outright; strokes that
-    // were touched are replaced by whatever surviving runs are left (zero,
-    // one, or several — see REAL ERASER note above).
-    for (const id of eraseTouchedShapeIdsRef.current) onDelete(id)
+  const endErase = () => {
+    if (!eraseRef.current) return
+    eraseRef.current = null
+    const p = propsRef.current
+    for (const id of eraseTouchedShapesRef.current) p.onDelete(id)
     for (const [id, working] of eraseTouchedStrokesRef.current) {
       const runs = splitRuns(working.points)
-      onDelete(id)
+      p.onDelete(id)
       for (const run of runs) {
-        onCreateStroke({
-          tool: working.original.tool,
-          color: working.original.color,
-          width: working.original.width,
-          points: run.map((p): [number, number] => [p.x, p.y]),
-        })
+        const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+        if (working.original.ink) data.ink = working.original.ink
+        p.onCreateStroke(data)
       }
     }
-
     eraseTouchedStrokesRef.current = new Map()
-    eraseTouchedShapeIdsRef.current = new Set()
-    eraseBboxCacheRef.current = new Map()
+    eraseTouchedShapesRef.current = new Set()
+    eraseBboxRef.current = new Map()
   }
 
-  const handleEraseWindowMove = (e: PointerEvent) => {
-    if (activePointerRef.current && e.pointerId !== activePointerRef.current.id) return
-    const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
-    const source = events.length > 0 ? events : [e]
-    for (const evt of source) {
-      const p = toNormalized(evt.clientX, evt.clientY)
-      if (p) erasePendingRef.current.push(p)
+  const moveEraserCursor = (clientX: number, clientY: number) => {
+    const c = eraserCursorRef.current
+    const r = svgRef.current?.getBoundingClientRect()
+    if (!c || !r) return
+    c.setAttribute('cx', String(clientX - r.left))
+    c.setAttribute('cy', String(clientY - r.top))
+    c.setAttribute('r', String(propsRef.current.eraserSize / 2))
+    c.style.display = ''
+  }
+
+  // --- finger scrolling (pencil-only mode) ------------------------------------
+
+  const stopMomentum = () => {
+    if (momentumRef.current != null) cancelAnimationFrame(momentumRef.current)
+    momentumRef.current = null
+  }
+
+  const endPan = (withMomentum: boolean) => {
+    const g = panRef.current
+    panRef.current = null
+    if (!g || !withMomentum) return
+    const now = performance.now()
+    const recent = g.samples.filter((s) => now - s.t < 80)
+    if (recent.length < 2) return
+    const first = recent[0]
+    const last = recent[recent.length - 1]
+    const dt = Math.max(1, last.t - first.t)
+    let vx = (last.x - first.x) / dt
+    let vy = (last.y - first.y) / dt
+    let prev = now
+    const step = (t: number) => {
+      const elapsed = t - prev
+      prev = t
+      g.el.scrollLeft -= vx * elapsed
+      g.el.scrollTop -= vy * elapsed
+      const decay = Math.pow(0.92, elapsed / 16)
+      vx *= decay
+      vy *= decay
+      if (Math.abs(vx) < 0.02 && Math.abs(vy) < 0.02) {
+        momentumRef.current = null
+        return
+      }
+      momentumRef.current = requestAnimationFrame(step)
     }
-    if (eraseRafRef.current == null) {
-      eraseRafRef.current = requestAnimationFrame(flushErase)
+    momentumRef.current = requestAnimationFrame(step)
+  }
+
+  // --- window-level pointer handlers -----------------------------------------
+
+  const onWindowMove = (e: PointerEvent) => {
+    if (e.pointerType === 'pen') lastPenAtRef.current = performance.now()
+
+    const draw = drawRef.current
+    if (draw && e.pointerId === draw.pointerId) {
+      measure() // the page may have moved; keep the line on the paper
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+      for (const ev of events.length ? events : [e]) pushSample(draw, ev.clientX, ev.clientY, ev.pressure)
+      if (FREEHAND_TOOLS.includes(draw.tool)) {
+        const predicted: Pt[] = []
+        const pe = typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : []
+        for (const ev of pe.slice(0, 2)) {
+          const n = toNorm(ev.clientX, ev.clientY)
+          if (n) predicted.push({ x: n.x, y: n.y, p: draw.pointerType === 'pen' ? Math.max(0.05, ev.pressure || 0.5) : 0.5 })
+        }
+        drawLive(draw, predicted)
+      } else {
+        updateShapePreview(draw)
+      }
+      return
+    }
+
+    const erase = eraseRef.current
+    if (erase && e.pointerId === erase.pointerId) {
+      measure()
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+      const samples: Point[] = []
+      for (const ev of events.length ? events : [e]) {
+        const n = toNorm(ev.clientX, ev.clientY)
+        if (n) samples.push(n)
+      }
+      eraseAt(samples)
+      moveEraserCursor(e.clientX, e.clientY)
+      return
+    }
+
+    const pan = panRef.current
+    if (pan && e.pointerId === pan.pointerId) {
+      const dx = e.clientX - pan.lastX
+      const dy = e.clientY - pan.lastY
+      pan.lastX = e.clientX
+      pan.lastY = e.clientY
+      pan.el.scrollLeft -= dx
+      pan.el.scrollTop -= dy
+      pan.samples.push({ t: performance.now(), x: e.clientX, y: e.clientY })
+      if (pan.samples.length > 12) pan.samples.shift()
     }
   }
 
-  const handleEraseWindowUp = (e: PointerEvent) => {
-    if (activePointerRef.current && e.pointerId !== activePointerRef.current.id) return
-    finishErase()
+  const onWindowUp = (e: PointerEvent) => {
+    palmIdsRef.current.delete(e.pointerId)
+    if (drawRef.current && e.pointerId === drawRef.current.pointerId) {
+      // A pen pointercancel (iOS system gesture) still keeps what was written.
+      endDraw(e.type === 'pointerup' || drawRef.current.pointerType === 'pen')
+    } else if (eraseRef.current && e.pointerId === eraseRef.current.pointerId) {
+      endErase()
+    } else if (panRef.current && e.pointerId === panRef.current.pointerId) {
+      endPan(e.type === 'pointerup')
+    }
+    if (!drawRef.current && !eraseRef.current && !panRef.current) detachWindow()
   }
 
-  const updateEraserCursor = (clientX: number, clientY: number) => {
-    const rect = gestureRectRef.current ?? svgRef.current?.getBoundingClientRect()
-    const cursor = eraserCursorRef.current
-    if (!rect || !cursor || rect.width === 0 || rect.height === 0) return
-    const p = toNormalized(clientX, clientY)
-    if (!p) return
-    cursor.setAttribute('cx', String(p.x))
-    cursor.setAttribute('cy', String(p.y))
-    cursor.setAttribute('rx', String(eraserSize / 2 / rect.width))
-    cursor.setAttribute('ry', String(eraserSize / 2 / rect.height))
-    cursor.style.display = ''
+  const latestRef = useRef({ move: onWindowMove, up: onWindowUp })
+  latestRef.current = { move: onWindowMove, up: onWindowUp }
+  const stable = useRef({
+    move: (e: PointerEvent) => latestRef.current.move(e),
+    up: (e: PointerEvent) => latestRef.current.up(e),
+    attached: false,
+  }).current
+
+  const attachWindow = () => {
+    if (stable.attached) return
+    stable.attached = true
+    window.addEventListener('pointermove', stable.move)
+    window.addEventListener('pointerup', stable.up)
+    window.addEventListener('pointercancel', stable.up)
+  }
+  function detachWindow() {
+    if (!stable.attached) return
+    stable.attached = false
+    window.removeEventListener('pointermove', stable.move)
+    window.removeEventListener('pointerup', stable.up)
+    window.removeEventListener('pointercancel', stable.up)
   }
 
-  const hideEraserCursor = () => {
-    if (eraserCursorRef.current) eraserCursorRef.current.style.display = 'none'
-  }
-
-  // Reference the handlers via a stable identity so add/removeEventListener
-  // target the same function — defined once per render is fine here since
-  // they're only (de)registered from handlePointerDown/finish, not on every
-  // render.
-  latestHandlersRef.current = {
-    move: handleWindowMove,
-    up: handleWindowUp,
-    eraseMove: handleEraseWindowMove,
-    eraseUp: handleEraseWindowUp,
-  }
+  // --- pointerdown ---------------------------------------------------------------
 
   const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (!isDrawingTool && !eraserActive) return
-    // See IPAD / APPLE PENCIL PASS above.
-    const type = e.pointerType
-    if (type === 'pen') notePencilUsed()
-    if (type === 'touch' && getPencilState().pencilOnly) return // finger scrolls, palm ignored
-
-    const active = activePointerRef.current
-    if (active) {
-      if (active.id === e.pointerId) return
-      if (type === 'pen' && active.type === 'touch' && active.mode === 'draw') {
-        // The palm got there first: drop its stroke and let the Pencil draw.
-        cancelStroke()
-      } else {
-        if (type === 'touch' && active.type === 'touch' && active.mode === 'draw') cancelStroke() // two fingers = not writing
-        return
-      }
-    }
-
-    gestureRectRef.current = svgRef.current?.getBoundingClientRect() ?? null
-
-    if (eraserActive) {
-      const p = toNormalized(e.clientX, e.clientY)
-      if (!p) {
-        gestureRectRef.current = null
-        return
-      }
-      e.preventDefault()
-      activePointerRef.current = { id: e.pointerId, type, mode: 'erase' }
-      eraseTouchedStrokesRef.current = new Map()
-      eraseTouchedShapeIdsRef.current = new Set()
-      eraseBboxCacheRef.current = new Map()
-      erasePendingRef.current = []
-      processEraseSamples([p])
-      window.addEventListener('pointermove', stableHandlers.eraseMove)
-      window.addEventListener('pointerup', stableHandlers.eraseUp)
-      window.addEventListener('pointercancel', stableHandlers.eraseUp)
-      return
-    }
-
+    if (!active) return
     e.preventDefault()
-    const p = toNormalized(e.clientX, e.clientY)
-    if (!p) {
-      gestureRectRef.current = null
-      return
-    }
-    activePointerRef.current = { id: e.pointerId, type, mode: 'draw' }
-    previewAwaitingCommitRef.current = false
-    if (type === 'pen') document.addEventListener('touchmove', blockTouchMove, { passive: false })
-    // Freehand tools grow `points` one sample at a time (pushed in
-    // flushPending); shape tools keep it fixed at [start, end] and just
-    // overwrite index 1 every frame — see flushPending/finish above.
-    stateRef.current = {
-      start: p,
-      points: FREEHAND_TOOLS.includes(tool) ? [p] : [p, p],
-      tool,
-      committedD: '',
-      segCommitted: 0,
-      color,
-      width,
-    }
-    pendingPointsRef.current = []
+    stopMomentum()
+    const type = e.pointerType
+    const now = performance.now()
 
-    // Show + initialize this stroke's preview element directly via its DOM
-    // ref — nothing about starting a stroke should wait for a React
-    // re-render (see SPEED/FLUIDITY PASS above).
-    if (FREEHAND_TOOLS.includes(tool)) {
-      if (gestureRectRef.current) prepareInkCanvas(gestureRectRef.current)
-      clearInk()
-      const start = toPx(p)
-      stateRef.current.committedD = `M ${start.x} ${start.y}`
-    } else if (tool === 'line' && linePreviewRef.current) {
-      linePreviewRef.current.style.display = ''
-      setLineAttrs(linePreviewRef.current, p, p)
-    } else if (tool === 'rect' && rectPreviewRef.current) {
-      rectPreviewRef.current.style.display = ''
-      setRectAttrs(rectPreviewRef.current, p, p)
-    } else if (tool === 'ellipse' && ellipsePreviewRef.current) {
-      ellipsePreviewRef.current.style.display = ''
-      setEllipseAttrs(ellipsePreviewRef.current, p, p)
-    }
-
-    window.addEventListener('pointermove', stableHandlers.move)
-    window.addEventListener('pointerup', stableHandlers.up)
-    window.addEventListener('pointercancel', stableHandlers.up)
-  }
-
-  // Callback-ref factory registering each rendered annotation's own DOM
-  // element for the eraser to mutate directly — see REAL ERASER note above.
-  const registerAnnotationEl = (id: string) => (el: SVGGraphicsElement | null) => {
-    if (el) annotationElRefs.current.set(id, el)
-    else annotationElRefs.current.delete(id)
-  }
-
-  const renderShape = (a: WorkspaceAnnotation) => {
-    if (a.type === 'stroke') {
-      const data = a.data as StrokeData
-      if (!data.points || data.points.length < 2) return null
-      const d = smoothPath(data.points)
-      const isMarker = data.tool === 'highlighter'
-      return (
-        <path
-          key={a.id}
-          ref={registerAnnotationEl(a.id)}
-          d={d}
-          fill="none"
-          stroke={data.color}
-          strokeWidth={data.width}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          opacity={isMarker ? HIGHLIGHT_OPACITY : 1}
-          className={isMarker ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : undefined}
-          style={{ pointerEvents: 'none' }}
-        />
-      )
-    }
-
-    if (a.type === 'shape') {
-      const data = a.data as ShapeAnnotationData
-      if (data.kind === 'line') {
-        return (
-          <line
-            key={a.id}
-            ref={registerAnnotationEl(a.id)}
-            x1={data.x1}
-            y1={data.y1}
-            x2={data.x2}
-            y2={data.y2}
-            stroke={data.color}
-            strokeWidth={data.width}
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-            style={{ pointerEvents: 'none' }}
-          />
-        )
+    if (type === 'pen') {
+      notePencilUsed()
+      lastPenAtRef.current = now
+      // Anything touching the glass right now is a palm.
+      if (panRef.current) {
+        palmIdsRef.current.add(panRef.current.pointerId)
+        panRef.current = null
       }
-      const x = Math.min(data.x1, data.x2)
-      const y = Math.min(data.y1, data.y2)
-      const w = Math.abs(data.x2 - data.x1)
-      const h = Math.abs(data.y2 - data.y1)
-      if (data.kind === 'rect') {
-        return (
-          <rect
-            key={a.id}
-            ref={registerAnnotationEl(a.id)}
-            x={x}
-            y={y}
-            width={w}
-            height={h}
-            fill="none"
-            stroke={data.color}
-            strokeWidth={data.width}
-            vectorEffect="non-scaling-stroke"
-            style={{ pointerEvents: 'none' }}
-          />
-        )
-      }
-      return (
-        <ellipse
-          key={a.id}
-          ref={registerAnnotationEl(a.id)}
-          cx={x + w / 2}
-          cy={y + h / 2}
-          rx={w / 2}
-          ry={h / 2}
-          fill="none"
-          stroke={data.color}
-          strokeWidth={data.width}
-          vectorEffect="non-scaling-stroke"
-          style={{ pointerEvents: 'none' }}
-        />
-      )
+      if (drawRef.current && drawRef.current.pointerType === 'touch') endDraw(false) // palm got there first
     }
-    return null
-  }
 
-  // Memoized so a per-frame update to the in-progress stroke never
-  // recomputes every OTHER annotation's smoothed path — see the
-  // MOTION/PERFORMANCE note at the top of this file. Now that both drawing
-  // AND erasing live entirely outside React state (see SPEED/FLUIDITY PASS
-  // and REAL ERASER above), this component doesn't re-render at all during
-  // either gesture — the memo stays as a guard against a future reason for
-  // this component to re-render mid-gesture becoming an accidental perf
-  // regression again.
-  const renderedAnnotations = useMemo(
-    () => annotations.map(renderShape),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [annotations, pageIsDark]
-  )
-
-  // FLICKER ON LIFT: the saved stroke is now in the DOM, so the preview that
-  // stood in for it can go — unless a new stroke has already started.
-  useLayoutEffect(() => {
-    if (!previewAwaitingCommitRef.current) return
-    previewAwaitingCommitRef.current = false
-    if (!stateRef.current) clearInk()
-  }, [annotations])
-
-  // Safety net: if the saved stroke never arrives (save failed and the
-  // optimistic copy was rolled back in the same tick), don't leave a ghost.
-  useEffect(() => {
-    if (!previewAwaitingCommitRef.current) return
-    const t = setTimeout(() => {
-      if (previewAwaitingCommitRef.current && !stateRef.current) {
-        previewAwaitingCommitRef.current = false
-        clearInk()
-      }
-    }, 1500)
-    return () => clearTimeout(t)
-  })
-
-  // IPAD / APPLE PENCIL PASS: native, non-passive touch listeners. When a
-  // finger is allowed to scroll (pencil-only mode, touch-action pan), the
-  // Pencil must still never scroll the page: cancel the default only for
-  // stylus touches. React's own touch handlers are passive, hence native.
-  const drawingOrErasing = isDrawingTool || eraserActive
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg || !drawingOrErasing) return
-    const onTouch = (e: TouchEvent) => {
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        const t = e.changedTouches[i] as Touch & { touchType?: string }
-        if (t.touchType === 'stylus') {
-          if (e.cancelable) e.preventDefault()
+    if (type === 'touch') {
+      const big = (e.width || 0) > PALM_CONTACT_PX || (e.height || 0) > PALM_CONTACT_PX
+      const nearPen = now - lastPenAtRef.current < PALM_WINDOW_MS
+      const penDown = drawRef.current?.pointerType === 'pen' || eraseRef.current?.pointerType === 'pen'
+      if (getPencilState().pencilOnly) {
+        if (big || nearPen || penDown || panRef.current) {
+          palmIdsRef.current.add(e.pointerId)
           return
         }
+        const el = findScrollParent(svgRef.current)
+        if (!el) return
+        panRef.current = { kind: 'pan', pointerId: e.pointerId, el, lastX: e.clientX, lastY: e.clientY, samples: [{ t: now, x: e.clientX, y: e.clientY }] }
+        attachWindow()
+        return
+      }
+      // Finger draws (no Pencil used yet): a second finger is not writing.
+      if (drawRef.current || eraseRef.current) {
+        if (drawRef.current?.pointerType === 'touch') endDraw(false)
+        return
       }
     }
-    svg.addEventListener('touchstart', onTouch, { passive: false })
-    svg.addEventListener('touchmove', onTouch, { passive: false })
-    return () => {
-      svg.removeEventListener('touchstart', onTouch)
-      svg.removeEventListener('touchmove', onTouch)
-    }
-  }, [drawingOrErasing])
 
-  // Tool changed or unmounted mid-gesture: drop window listeners.
+    if (drawRef.current || eraseRef.current) return // one gesture at a time
+
+    measure()
+    const n = toNorm(e.clientX, e.clientY)
+    if (!n) return
+    const p = propsRef.current
+
+    if (p.tool === 'eraser') {
+      eraseRef.current = { kind: 'erase', pointerId: e.pointerId, pointerType: type }
+      eraseTouchedStrokesRef.current = new Map()
+      eraseTouchedShapesRef.current = new Set()
+      eraseBboxRef.current = new Map()
+      eraseAt([n])
+      attachWindow()
+      return
+    }
+
+    awaitingCommitRef.current = false
+    syncCanvasSize(sizeRef.current.w, sizeRef.current.h)
+    const g: DrawGesture = {
+      kind: 'draw',
+      pointerId: e.pointerId,
+      pointerType: type,
+      tool: p.tool,
+      color: p.color,
+      width: p.width,
+      points: [],
+      start: n,
+      end: n,
+    }
+    drawRef.current = g
+    if (FREEHAND_TOOLS.includes(g.tool)) {
+      pushSample(g, e.clientX, e.clientY, e.pressure)
+      drawLive(g)
+    } else {
+      updateShapePreview(g)
+    }
+    if (type === 'pen') document.addEventListener('touchmove', blockEvent, { passive: false })
+    attachWindow()
+  }
+
+  // --- effects -----------------------------------------------------------------
+
+  // Native non-passive touch listeners: Safari must never turn a touch on the
+  // ink layer into a scroll, zoom, selection or loupe.
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg || !active) return
+    svg.addEventListener('touchstart', blockEvent, { passive: false })
+    svg.addEventListener('touchmove', blockEvent, { passive: false })
+    return () => {
+      svg.removeEventListener('touchstart', blockEvent)
+      svg.removeEventListener('touchmove', blockEvent)
+    }
+  }, [active])
+
+  // Tool change or unmount mid-gesture.
   useEffect(() => {
     return () => {
-      if (activePointerRef.current?.mode === 'draw') cancelStroke()
-      else if (activePointerRef.current?.mode === 'erase') finishErase()
+      if (drawRef.current) endDraw(false)
+      if (eraseRef.current) endErase()
+      panRef.current = null
+      stopMomentum()
+      detachWindow()
+      document.removeEventListener('touchmove', blockEvent)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool])
 
+  // The saved stroke is now rendered: drop the live copy (no blink on lift).
+  useLayoutEffect(() => {
+    if (!awaitingCommitRef.current) return
+    awaitingCommitRef.current = false
+    if (!drawRef.current) clearLive()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotations])
+
+  // Safety net if the save failed and nothing new rendered.
+  useEffect(() => {
+    if (!awaitingCommitRef.current) return
+    const t = setTimeout(() => {
+      if (awaitingCommitRef.current && !drawRef.current) {
+        awaitingCommitRef.current = false
+        clearLive()
+      }
+    }, 2000)
+    return () => clearTimeout(t)
+  })
+
+  // --- rendering -----------------------------------------------------------------
+
+  const register = (id: string) => (el: SVGGraphicsElement | null) => {
+    if (el) annotationElRefs.current.set(id, el)
+    else annotationElRefs.current.delete(id)
+  }
+
+  const rendered = useMemo(() => {
+    if (size.w === 0) return null
+    return annotations.map((a) => {
+      if (a.type === 'stroke') {
+        const data = a.data as StrokeData
+        if (!data.points?.length) return null
+        const isMarker = data.tool === 'highlighter'
+        return (
+          <path
+            key={a.id}
+            ref={register(a.id)}
+            d={strokePath(data.points, data, size)}
+            fill={data.color}
+            opacity={isMarker ? HIGHLIGHT_OPACITY : 1}
+            className={isMarker ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : undefined}
+            style={{ pointerEvents: 'none' }}
+          />
+        )
+      }
+      if (a.type === 'shape') {
+        const d = a.data as ShapeAnnotationData
+        const x1 = d.x1 * size.w
+        const y1 = d.y1 * size.h
+        const x2 = d.x2 * size.w
+        const y2 = d.y2 * size.h
+        const common = { stroke: d.color, strokeWidth: d.width, fill: 'none', style: { pointerEvents: 'none' as const } }
+        if (d.kind === 'line') return <line key={a.id} ref={register(a.id)} x1={x1} y1={y1} x2={x2} y2={y2} strokeLinecap="round" {...common} />
+        if (d.kind === 'rect')
+          return <rect key={a.id} ref={register(a.id)} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} {...common} />
+        return <ellipse key={a.id} ref={register(a.id)} cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={Math.abs(x2 - x1) / 2} ry={Math.abs(y2 - y1) / 2} {...common} />
+      }
+      return null
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotations, pageIsDark, size])
+
+  const previewCommon = { stroke: color, strokeWidth: width, fill: 'none', opacity: 0.85, style: { display: 'none', pointerEvents: 'none' as const } }
+
   return (
     <>
-    <svg
-      ref={svgRef}
-      viewBox="0 0 1 1"
-      preserveAspectRatio="none"
-      className="absolute inset-0 h-full w-full select-none"
-      style={{
-        pointerEvents: drawingOrErasing ? 'auto' : 'none',
-        // Pencil-only: a finger pans the page natively; the stylus is kept
-        // from scrolling by the native touch listeners above.
-        touchAction: drawingOrErasing ? (pencilOnly ? 'pan-x pan-y' : 'none') : undefined,
-        WebkitTouchCallout: 'none',
-        cursor: eraserActive ? 'none' : undefined,
-      }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={eraserActive ? (e) => updateEraserCursor(e.clientX, e.clientY) : undefined}
-      onPointerLeave={eraserActive ? hideEraserCursor : undefined}
-    >
-      {renderedAnnotations}
-
-      {/* Live preview elements — see SPEED/FLUIDITY PASS above. Always
-          mounted (one per tool family) so their refs exist before a stroke
-          can start; hidden via `display: none` until handlePointerDown
-          shows the relevant one, and updated imperatively from then on. */}
-      {tool === 'line' && (
-        <line
-          ref={linePreviewRef}
-          x1={0}
-          y1={0}
-          x2={0}
-          y2={0}
-          stroke={color}
-          strokeWidth={width}
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-          opacity={0.85}
-          style={{ display: 'none', pointerEvents: 'none' }}
-        />
-      )}
-      {tool === 'rect' && (
-        <rect
-          ref={rectPreviewRef}
-          x={0}
-          y={0}
-          width={0}
-          height={0}
-          fill="none"
-          stroke={color}
-          strokeWidth={width}
-          vectorEffect="non-scaling-stroke"
-          opacity={0.85}
-          style={{ display: 'none', pointerEvents: 'none' }}
-        />
-      )}
-      {tool === 'ellipse' && (
-        <ellipse
-          ref={ellipsePreviewRef}
-          cx={0}
-          cy={0}
-          rx={0}
-          ry={0}
-          fill="none"
-          stroke={color}
-          strokeWidth={width}
-          vectorEffect="non-scaling-stroke"
-          opacity={0.85}
-          style={{ display: 'none', pointerEvents: 'none' }}
-        />
-      )}
-
-      {/* Eraser cursor — a soft circle that follows the pointer whenever
-          the eraser tool is active, sized to the actual `eraserSize` so the
-          adjustable size (see REAL ERASER note above) is visible, not just
-          a number in the toolbar. Native cursor is hidden via the <svg>'s
-          own `cursor: none` above so this doesn't double up with it. */}
-      {eraserActive && (
-        <ellipse
-          ref={eraserCursorRef}
-          cx={0}
-          cy={0}
-          rx={0}
-          ry={0}
-          fill="rgba(148,163,184,0.25)"
-          stroke="rgba(71,85,105,0.7)"
-          strokeWidth={1}
-          vectorEffect="non-scaling-stroke"
-          style={{ display: 'none', pointerEvents: 'none' }}
-        />
-      )}
-    </svg>
-    {/* Live freehand stroke layer — see LAG / BLINK above. Same opacity and
-        blend as a saved stroke of the current tool. */}
-    <canvas
-      ref={inkCanvasRef}
-      aria-hidden
-      className={`absolute inset-0 h-full w-full ${tool === 'highlighter' ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : ''}`}
-      style={{ pointerEvents: 'none', willChange: 'transform', opacity: tool === 'highlighter' ? HIGHLIGHT_OPACITY : 1 }}
-    />
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${size.w || 1} ${size.h || 1}`}
+        preserveAspectRatio="none"
+        className="absolute inset-0 h-full w-full select-none"
+        style={{
+          pointerEvents: active ? 'auto' : 'none',
+          touchAction: active ? 'none' : undefined,
+          WebkitTouchCallout: 'none',
+          WebkitUserSelect: 'none',
+          cursor: eraserActive ? 'none' : isDrawingTool ? 'crosshair' : undefined,
+        }}
+        data-pencil-only={pencilOnly ? 'true' : undefined}
+        onPointerDown={handlePointerDown}
+        onPointerMove={(e) => {
+          if (e.pointerType === 'pen') lastPenAtRef.current = performance.now() // Pencil hover counts as "pen nearby"
+          if (eraserActive && !eraseRef.current) moveEraserCursor(e.clientX, e.clientY)
+        }}
+        onPointerLeave={() => {
+          if (eraserCursorRef.current && !eraseRef.current) eraserCursorRef.current.style.display = 'none'
+        }}
+      >
+        {rendered}
+        {tool === 'line' && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
+        {tool === 'rect' && <rect ref={rectPreviewRef} {...previewCommon} />}
+        {tool === 'ellipse' && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
+        {eraserActive && (
+          <circle
+            ref={eraserCursorRef}
+            r={eraserSize / 2}
+            fill="rgba(148,163,184,0.25)"
+            stroke="rgba(71,85,105,0.7)"
+            strokeWidth={1}
+            style={{ display: 'none', pointerEvents: 'none' }}
+          />
+        )}
+      </svg>
+      {/* Live stroke layer — own compositing layer, same opacity/blend as a saved stroke. */}
+      <canvas
+        ref={canvasRef}
+        aria-hidden
+        className={`absolute inset-0 h-full w-full ${tool === 'highlighter' ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : ''}`}
+        style={{ pointerEvents: 'none', willChange: 'transform', opacity: tool === 'highlighter' ? HIGHLIGHT_OPACITY : 1 }}
+      />
     </>
   )
 }
