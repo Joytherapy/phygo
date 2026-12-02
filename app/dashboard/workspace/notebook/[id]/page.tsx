@@ -10,6 +10,7 @@ import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useAskContextLabel } from '@/contexts/AskContext'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
+import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
 import type {
   NotebookPageFormat,
   NotebookPageTemplate,
@@ -39,8 +40,10 @@ export default function WorkspaceNotebookPageRoute() {
   const saveQueue = useAnnotationSaveQueue(userId)
   const savingStatus = saveQueue.savingStatus
 
-  const [undoStack, setUndoStack] = useState<string[]>([])
-  const [redoStack, setRedoStack] = useState<WorkspaceAnnotation[]>([])
+  // Undo/redo: one step per gesture (a stroke, an eraser pass, a lasso
+  // move, delete or duplicate) — see lib/workspace/annotationHistory.ts.
+  const [undoStack, setUndoStack] = useState<HistoryStep[]>([])
+  const [redoStack, setRedoStack] = useState<HistoryStep[]>([])
 
   const lastPageTouch = useRef<ReturnType<typeof setTimeout>>()
 
@@ -145,15 +148,13 @@ export default function WorkspaceNotebookPageRoute() {
 
   // Strokes get their final id on the device (a UUID), so they show at once
   // and never need swapping for a server id; the save queue sends them.
-  const handleCreateAnnotation = async (annotation: NotebookCreatableAnnotation) => {
-    if (!currentPage) return
-    const id = newAnnotationId()
+  const newRow = (annotation: NotebookCreatableAnnotation, pageId: string): WorkspaceAnnotation => {
     const now = new Date().toISOString()
-    const row: WorkspaceAnnotation = {
-      id,
+    return {
+      id: newAnnotationId(),
       owner_id: '',
       target_type: 'notebook_page',
-      target_id: currentPage.id,
+      target_id: pageId,
       page_number: null,
       type: annotation.type,
       data: annotation.data,
@@ -161,12 +162,27 @@ export default function WorkspaceNotebookPageRoute() {
       updated_at: now,
       deleted_at: null,
     }
-    setAnnotations((prev) => [...prev, row])
-    setUndoStack((prev) => [...prev, id])
-    setRedoStack([])
-    saveQueue.create({ id, target_type: 'notebook_page', target_id: currentPage.id, type: annotation.type, data: annotation.data })
   }
 
+  const queueCreate = (row: WorkspaceAnnotation) =>
+    saveQueue.create({ id: row.id, target_type: 'notebook_page', target_id: row.target_id, type: row.type, data: row.data as Record<string, unknown> })
+
+  const pushStep = (step: HistoryStep) => {
+    if (isEmptyStep(step)) return
+    setUndoStack((prev) => [...prev, step])
+    setRedoStack([])
+  }
+
+  const handleCreateAnnotation = async (annotation: NotebookCreatableAnnotation) => {
+    if (!currentPage) return
+    const row = newRow(annotation, currentPage.id)
+    setAnnotations((prev) => [...prev, row])
+    pushStep({ added: [row], removed: [], changed: [] })
+    queueCreate(row)
+  }
+
+  // Not part of undo: text and image edits (typing, dragging a box) save as
+  // they go, as before.
   const handleUpdateAnnotation = async (id: string, data: Record<string, unknown>) => {
     const merged = { ...(annotations.find((a) => a.id === id)?.data || {}), ...data }
     setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, data: { ...a.data, ...data } } : a)))
@@ -178,26 +194,52 @@ export default function WorkspaceNotebookPageRoute() {
     saveQueue.remove(id)
   }
 
+  /** One gesture that removes some annotations and adds others (an eraser
+   *  pass, a lasso delete or duplicate), undone as one step. Returns the new
+   *  rows' ids. */
+  const handleReplaceAnnotations = (removeIds: string[], add: NotebookCreatableAnnotation[]): string[] => {
+    if (!currentPage) return []
+    const removed = annotations.filter((a) => removeIds.includes(a.id))
+    const added = add.map((a) => newRow(a, currentPage.id))
+    const gone = new Set(removed.map((r) => r.id))
+    setAnnotations((prev) => [...prev.filter((a) => !gone.has(a.id)), ...added])
+    pushStep({ added, removed, changed: [] })
+    removed.forEach((r) => saveQueue.remove(r.id))
+    added.forEach(queueCreate)
+    return added.map((r) => r.id)
+  }
+
+  /** A lasso move: new data for each moved annotation, undone as one step. */
+  const handleMoveAnnotations = (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => {
+    const byId = new Map(annotations.map((a) => [a.id, a]))
+    const changed = updates.filter((u) => byId.has(u.id)).map((u) => ({ id: u.id, before: byId.get(u.id)!.data, after: u.data }))
+    if (!changed.length) return
+    setAnnotations((prev) => applyEffect(prev, { remove: [], create: [], update: changed.map((c) => ({ id: c.id, data: c.after })) }))
+    pushStep({ added: [], removed: [], changed })
+    changed.forEach((c) => saveQueue.update(c.id, c.after as Record<string, unknown>))
+  }
+
+  const runEffect = (effect: StepEffect) => {
+    setAnnotations((prev) => applyEffect(prev, effect))
+    effect.remove.forEach((id) => saveQueue.remove(id))
+    effect.create.forEach(queueCreate)
+    effect.update.forEach((u) => saveQueue.update(u.id, u.data as Record<string, unknown>))
+  }
+
   const handleUndo = async () => {
     if (undoStack.length === 0) return
-    const id = undoStack[undoStack.length - 1]
-    const removed = annotations.find((a) => a.id === id)
-    setUndoStack((prev) => prev.slice(0, -1))
-    setAnnotations((prev) => prev.filter((a) => a.id !== id))
-    if (removed) setRedoStack((prev) => [...prev, removed])
-    saveQueue.remove(id)
+    const effect = undoStep(undoStack[undoStack.length - 1], newAnnotationId)
+    setUndoStack((prev) => prev.slice(0, -1).map((s) => remapStep(s, effect.idMap)))
+    setRedoStack((prev) => [...prev.map((s) => remapStep(s, effect.idMap)), effect.step])
+    runEffect(effect)
   }
 
   const handleRedo = async () => {
-    if (redoStack.length === 0 || !currentPage) return
-    const annotation = redoStack[redoStack.length - 1]
-    setRedoStack((prev) => prev.slice(0, -1))
-    // A new id: the undone row is soft-deleted on the server and its id stays taken.
-    const id = newAnnotationId()
-    const now = new Date().toISOString()
-    setAnnotations((prev) => [...prev, { ...annotation, id, created_at: now, updated_at: now, deleted_at: null }])
-    setUndoStack((prev) => [...prev, id])
-    saveQueue.create({ id, target_type: 'notebook_page', target_id: currentPage.id, type: annotation.type, data: annotation.data })
+    if (redoStack.length === 0) return
+    const effect = redoStep(redoStack[redoStack.length - 1], newAnnotationId)
+    setRedoStack((prev) => prev.slice(0, -1).map((s) => remapStep(s, effect.idMap)))
+    setUndoStack((prev) => [...prev.map((s) => remapStep(s, effect.idMap)), effect.step])
+    runEffect(effect)
   }
 
   const handleChangePageSettings = async (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => {
@@ -326,6 +368,8 @@ export default function WorkspaceNotebookPageRoute() {
             onCreateAnnotation={handleCreateAnnotation}
             onUpdateAnnotation={handleUpdateAnnotation}
             onDeleteAnnotation={handleDeleteAnnotation}
+            onReplaceAnnotations={handleReplaceAnnotations}
+            onMoveAnnotations={handleMoveAnnotations}
             onChangePageSettings={handleChangePageSettings}
             savingStatus={savingStatus}
             canUndo={undoStack.length > 0}
