@@ -29,6 +29,19 @@ npx cap open android  # apre Android Studio
 Per provare l'app contro un'anteprima Vercel invece che contro il sito
 principale: `PHYGO_APP_URL=https://<anteprima>.vercel.app npx cap sync`.
 
+## Prima build sul Mac nuovo, passo per passo
+
+1. Installa **Xcode** dall'App Store (circa 10 GB) e aprilo una volta per accettare la licenza.
+2. Installa **Node.js** LTS da nodejs.org e **Git** (Xcode lo chiede da solo al primo `git`).
+3. Nel Terminale: `git clone https://github.com/Joytherapy/phygo.git`, poi `cd phygo/mobile`.
+4. `npm install`, poi `npx cap sync ios`.
+5. `npx cap open ios`: si apre Xcode con il progetto **App**.
+6. In Xcode: **Settings → Accounts**, aggiungi il tuo Apple ID. Poi seleziona il target **App → Signing & Capabilities** e scegli il tuo Team.
+7. Collega l'iPad con il cavo, sceglilo in alto come destinazione e premi **▶ (Run)**. Sull'iPad: **Impostazioni → Privacy e sicurezza → Modalità sviluppatore** attiva, la prima volta.
+8. Per mandare l'app ai tester o in revisione serve l'iscrizione all'Apple Developer Program (99 USD l'anno): **Product → Archive**, poi **Distribute App → App Store Connect**.
+
+Se un passo si blocca, copia il messaggio di errore e mandamelo così com'è.
+
 ## Da decidere prima del primo invio agli store
 
 - `appId` (`app.phygo`): diventa permanente dopo il primo caricamento.
