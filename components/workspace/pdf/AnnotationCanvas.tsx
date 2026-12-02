@@ -46,6 +46,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
+import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
@@ -96,10 +97,24 @@ function outlineToPath(points: number[][]): string {
   return d + 'Z'
 }
 
+/** True when points[i] repeats one of the 32 samples before it. */
+function isRepeat(points: Array<[number, number, number?]>, i: number): boolean {
+  const [x, y] = points[i]
+  for (let j = i - 1, k = 0; j >= 0 && k < 32; j--, k++) {
+    if (points[j][0] === x && points[j][1] === y) return true
+  }
+  return false
+}
+
 function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink'>, size: Size, last = true): string {
   if (!points.length || size.w === 0) return ''
   const pressured = data.ink === 'v2' && data.tool !== 'highlighter'
-  const input = points.map((pt) => [pt[0] * size.w, pt[1] * size.h, pt[2] ?? 0.5])
+  const input: number[][] = []
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i]
+    if (pressured && isRepeat(points, i)) continue // strokes saved before the iPad dedupe fix
+    input.push([pt[0] * size.w, pt[1] * size.h, pt[2] ?? 0.5])
+  }
   return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last)))
 }
 
@@ -203,7 +218,7 @@ function findScrollParent(el: Element | null): HTMLElement | null {
   return (document.scrollingElement as HTMLElement) ?? null
 }
 
-type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point }
+type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point; lastTs: number }
 type EraseGesture = { kind: 'erase'; pointerId: number; pointerType: string }
 type PanGesture = { kind: 'pan'; pointerId: number; el: HTMLElement; lastX: number; lastY: number; samples: Array<{ t: number; x: number; y: number }> }
 
@@ -269,7 +284,11 @@ export default function AnnotationCanvas({
   const syncCanvasSize = (w: number, h: number) => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const dpr = Math.min(window.devicePixelRatio || 1, 3)
+    // The page can be pinch-zoomed with a CSS transform: render the live
+    // stroke at the zoomed resolution so it isn't blurry before it's saved.
+    const rect = svgRef.current?.getBoundingClientRect()
+    const zoom = rect && w > 0 ? Math.min(Math.max(rect.width / w, 1), 4) : 1
+    const dpr = Math.min(window.devicePixelRatio || 1, 3) * zoom
     const pw = Math.round(w * dpr)
     const ph = Math.round(h * dpr)
     if (canvas.width !== pw || canvas.height !== ph) {
@@ -393,8 +412,17 @@ export default function AnnotationCanvas({
       const dx = (n.x - last.x) * sizeRef.current.w
       const dy = (n.y - last.y) * sizeRef.current.h
       if (dx * dx + dy * dy < MIN_POINT_PX * MIN_POINT_PX) return
+      // iPad Safari can hand the same coalesced samples over twice; a repeat
+      // of a recent sample would fold the line back on itself (beads, holes,
+      // jumps), so it is dropped.
+      for (let i = g.points.length - 2, k = 0; i >= 0 && k < 32; i--, k++) {
+        if (g.points[i].x === n.x && g.points[i].y === n.y) return
+      }
     }
-    g.points.push({ x: n.x, y: n.y, p: g.pointerType === 'pen' ? Math.max(0.05, pressure || 0.5) : 0.5 })
+    // A Pencil reports pressure 0 on lift: keep the previous pressure instead
+    // of a fake 0.5 blob at the end of the line.
+    const p = g.pointerType === 'pen' ? (pressure > 0 ? Math.max(0.05, pressure) : last?.p ?? 0.5) : 0.5
+    g.points.push({ x: n.x, y: n.y, p })
   }
 
   const endDraw = (save: boolean) => {
@@ -569,19 +597,26 @@ export default function AnnotationCanvas({
   // --- window-level pointer handlers -----------------------------------------
 
   const onWindowMove = (e: PointerEvent) => {
-    if (e.pointerType === 'pen') lastPenAtRef.current = performance.now()
+    if (e.pointerType === 'pen') lastPenAtRef.current = inkInput.lastPenAt = performance.now()
 
     const draw = drawRef.current
     if (draw && e.pointerId === draw.pointerId) {
       measure() // the page may have moved; keep the line on the paper
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
-      for (const ev of events.length ? events : [e]) pushSample(draw, ev.clientX, ev.clientY, ev.pressure)
+      // Only samples newer than the last batch: WebKit can redeliver a batch.
+      const batchStart = draw.lastTs
+      for (const ev of events.length ? events : [e]) {
+        const ts = ev.timeStamp || 0
+        if (ts > 0 && batchStart > 0 && ts <= batchStart) continue
+        pushSample(draw, ev.clientX, ev.clientY, ev.pressure)
+        if (ts > draw.lastTs) draw.lastTs = ts
+      }
       if (FREEHAND_TOOLS.includes(draw.tool)) {
         const predicted: Pt[] = []
         const pe = typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : []
         for (const ev of pe.slice(0, 2)) {
           const n = toNorm(ev.clientX, ev.clientY)
-          if (n) predicted.push({ x: n.x, y: n.y, p: draw.pointerType === 'pen' ? Math.max(0.05, ev.pressure || 0.5) : 0.5 })
+          if (n) predicted.push({ x: n.x, y: n.y, p: draw.pointerType === 'pen' && ev.pressure > 0 ? Math.max(0.05, ev.pressure) : draw.points[draw.points.length - 1]?.p ?? 0.5 })
         }
         drawLive(draw, predicted)
       } else {
@@ -619,6 +654,10 @@ export default function AnnotationCanvas({
 
   const onWindowUp = (e: PointerEvent) => {
     palmIdsRef.current.delete(e.pointerId)
+    if (e.pointerType === 'pen') {
+      inkInput.penDown = false
+      inkInput.lastPenAt = performance.now()
+    }
     if (drawRef.current && e.pointerId === drawRef.current.pointerId) {
       // A pen pointercancel (iOS system gesture) still keeps what was written.
       endDraw(e.type === 'pointerup' || drawRef.current.pointerType === 'pen')
@@ -664,7 +703,8 @@ export default function AnnotationCanvas({
 
     if (type === 'pen') {
       notePencilUsed()
-      lastPenAtRef.current = now
+      lastPenAtRef.current = inkInput.lastPenAt = now
+      inkInput.penDown = true
       // Anything touching the glass right now is a palm.
       if (panRef.current) {
         palmIdsRef.current.add(panRef.current.pointerId)
@@ -674,6 +714,10 @@ export default function AnnotationCanvas({
     }
 
     if (type === 'touch') {
+      if (inkInput.pinching) {
+        palmIdsRef.current.add(e.pointerId) // a finger of the pinch
+        return
+      }
       const big = (e.width || 0) > PALM_CONTACT_PX || (e.height || 0) > PALM_CONTACT_PX
       const nearPen = now - lastPenAtRef.current < PALM_WINDOW_MS
       const penDown = drawRef.current?.pointerType === 'pen' || eraseRef.current?.pointerType === 'pen'
@@ -724,6 +768,7 @@ export default function AnnotationCanvas({
       points: [],
       start: n,
       end: n,
+      lastTs: e.timeStamp || 0,
     }
     drawRef.current = g
     if (FREEHAND_TOOLS.includes(g.tool)) {
@@ -750,6 +795,17 @@ export default function AnnotationCanvas({
       svg.removeEventListener('touchmove', blockEvent)
     }
   }, [active])
+
+  // A two-finger pinch started on the page: drop what a finger was doing.
+  const cancelTouchRef = useRef<() => void>(() => {})
+  cancelTouchRef.current = () => {
+    panRef.current = null
+    stopMomentum()
+    if (drawRef.current?.pointerType === 'touch') endDraw(false)
+    if (eraseRef.current?.pointerType === 'touch') endErase()
+    if (!drawRef.current && !eraseRef.current) detachWindow()
+  }
+  useEffect(() => onCancelTouchGestures(() => cancelTouchRef.current()), [])
 
   // Tool change or unmount mid-gesture.
   useEffect(() => {

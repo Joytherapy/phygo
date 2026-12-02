@@ -12,6 +12,7 @@
 // into the page itself.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import {
   ChevronLeft,
   ChevronRight,
@@ -59,6 +60,8 @@ export type NotebookCreatableAnnotation =
 // column, so the old cap was leaving real screen space unused; the page
 // area scrolls vertically as needed on shorter screens, same as before.
 const MAX_PAPER_WIDTH = 1000
+const MIN_ZOOM = 1
+const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
 
@@ -127,6 +130,10 @@ export default function NotebookPageView({
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const zoomBoxRef = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(1)
+  const zoomRef = useRef(1)
   const [containerWidth, setContainerWidth] = useState(0)
 
   const [tool, setTool] = useState<AnnotationTool>('pen') // a notebook opens ready to write, like GoodNotes
@@ -207,6 +214,81 @@ export default function NotebookPageView({
   // writing (the page "jumped") and the left edge was clipped.
   const paperWidth = Math.min(Math.max((containerWidth || 632) - 32, 200), MAX_PAPER_WIDTH)
   const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
+
+  // Two-finger pinch zooms the paper (GoodNotes-style), around the point
+  // between the fingers; moving both fingers pans at the same time. While
+  // the fingers move, the paper is scaled with a CSS transform straight on
+  // the DOM (no React re-render per frame); the zoom is committed to state
+  // when they lift. Never starts while the Pencil is writing or hovering,
+  // so a palm plus a finger can't zoom the page under the pen.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    let pinch: { d0: number; z0: number; px: number; py: number } | null = null
+    const isFinger = (t: Touch) => (t as Touch & { touchType?: string }).touchType !== 'stylus'
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+    const mid = (t: TouchList) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 })
+    const apply = (z: number, m: { x: number; y: number }, px: number, py: number) => {
+      const box = zoomBoxRef.current
+      const paper = paperWrapRef.current
+      if (!box || !paper) return
+      box.style.width = `${paperWidth * z}px`
+      box.style.height = `${paperHeight * z}px`
+      paper.style.transform = `scale(${z})`
+      zoomRef.current = z
+      const r = box.getBoundingClientRect()
+      el.scrollLeft += r.left + px * z - m.x
+      el.scrollTop += r.top + py * z - m.y
+    }
+    const onStart = (e: TouchEvent) => {
+      if (pinch || e.touches.length !== 2) return
+      if (!isFinger(e.touches[0]) || !isFinger(e.touches[1]) || penIsBusy()) return
+      const box = zoomBoxRef.current
+      if (!box) return
+      e.preventDefault()
+      const m = mid(e.touches)
+      const r = box.getBoundingClientRect()
+      const z = zoomRef.current
+      pinch = { d0: Math.max(dist(e.touches), 1), z0: z, px: (m.x - r.left) / z, py: (m.y - r.top) / z }
+      startPinch()
+    }
+    const onMove = (e: TouchEvent) => {
+      if (!pinch) return
+      e.preventDefault()
+      if (e.touches.length < 2) return
+      const z = Math.min(Math.max((pinch.z0 * dist(e.touches)) / pinch.d0, MIN_ZOOM), MAX_ZOOM)
+      apply(z, mid(e.touches), pinch.px, pinch.py)
+    }
+    const onEnd = (e: TouchEvent) => {
+      if (!pinch || e.touches.length >= 2) return
+      pinch = null
+      endPinch()
+      let z = zoomRef.current
+      if (z < 1.05) {
+        z = 1
+        const box = zoomBoxRef.current
+        const paper = paperWrapRef.current
+        if (box && paper) {
+          box.style.width = `${paperWidth}px`
+          box.style.height = `${paperHeight}px`
+          paper.style.transform = ''
+        }
+        zoomRef.current = 1
+      }
+      setZoom(z)
+    }
+    el.addEventListener('touchstart', onStart, { passive: false })
+    el.addEventListener('touchmove', onMove, { passive: false })
+    el.addEventListener('touchend', onEnd)
+    el.addEventListener('touchcancel', onEnd)
+    return () => {
+      el.removeEventListener('touchstart', onStart)
+      el.removeEventListener('touchmove', onMove)
+      el.removeEventListener('touchend', onEnd)
+      el.removeEventListener('touchcancel', onEnd)
+      if (pinch) endPinch()
+    }
+  }, [paperWidth, paperHeight])
 
   // Same "currently-active drawing color/width" convention as PdfViewer —
   // AnnotationCanvas only ever draws with pen/highlighter/shape tools, so
@@ -411,13 +493,18 @@ export default function NotebookPageView({
 
       {/* Fills whatever height is left below the toolbars — see the same
           change (and its rationale) in PdfViewer.tsx. */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain flex justify-center py-6 px-4">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto overscroll-contain py-6 px-4">
+        <div ref={zoomBoxRef} className="relative mx-auto" style={{ width: paperWidth * zoom, height: paperHeight * zoom }}>
         <div
           ref={paperWrapRef}
           className="relative shrink-0 shadow-soft"
           style={{
             width: paperWidth,
             height: paperHeight,
+            // Only while zoomed: a transform would make the paper the
+            // containing block of anything position:fixed inside it.
+            transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+            transformOrigin: '0 0',
             backgroundColor: paperColor,
             backgroundImage: templateBackground(page.template, paperColor),
             userSelect: 'none',
@@ -459,8 +546,10 @@ export default function NotebookPageView({
               reader already has over its text — see NoteSelectionPopup.tsx
               for why this needs its own (textarea-selection-based)
               detection instead of reusing TextSelectionPopup. */}
-          <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
         </div>
+        </div>
+        {/* Outside the (possibly scaled) paper: it is position:fixed. */}
+        <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
       </div>
     </div>
   )
