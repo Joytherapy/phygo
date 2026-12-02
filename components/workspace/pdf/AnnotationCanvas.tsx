@@ -139,6 +139,9 @@ function isNearlyStraight(points: Point[]): boolean {
 
 // --- eraser helpers -----------------------------------------------------
 
+/** Stable per-annotation key: survives the temp-id -> server-id swap. */
+const keyOf = (a: WorkspaceAnnotation) => a.client_key ?? a.id
+
 function splitRuns<T>(points: Array<T | null>): T[][] {
   const runs: T[][] = []
   let current: T[] = []
@@ -480,19 +483,20 @@ export default function AnnotationCanvas({
     const rx = es / 2 / r.width
     const ry = es / 2 / r.height
     for (const a of anns) {
+      const k = keyOf(a)
       if (a.type === 'stroke') {
         const data = a.data as StrokeData
         if (!data.points?.length) continue
-        let bbox = eraseBboxRef.current.get(a.id)
+        let bbox = eraseBboxRef.current.get(k)
         if (!bbox) {
           bbox = strokeBbox(data.points)
-          eraseBboxRef.current.set(a.id, bbox)
+          eraseBboxRef.current.set(k, bbox)
         }
         if (!samples.some((s) => bboxNear(bbox!, s, rx, ry))) continue
-        let working = eraseTouchedStrokesRef.current.get(a.id)
+        let working = eraseTouchedStrokesRef.current.get(k)
         if (!working) {
           working = { points: data.points.slice(), original: data }
-          eraseTouchedStrokesRef.current.set(a.id, working)
+          eraseTouchedStrokesRef.current.set(k, working)
         }
         let changed = false
         for (let i = 0; i < working.points.length; i++) {
@@ -504,24 +508,24 @@ export default function AnnotationCanvas({
           }
         }
         if (changed) {
-          const el = annotationElRefs.current.get(a.id)
+          const el = annotationElRefs.current.get(k)
           if (el) {
             const runs = splitRuns(working.points)
             el.setAttribute('d', runs.map((run) => strokePath(run, data, sizeRef.current)).join(' '))
           }
         }
       } else if (a.type === 'shape') {
-        if (eraseTouchedShapesRef.current.has(a.id)) continue
+        if (eraseTouchedShapesRef.current.has(k)) continue
         const data = a.data as ShapeAnnotationData
-        let bbox = eraseBboxRef.current.get(a.id)
+        let bbox = eraseBboxRef.current.get(k)
         if (!bbox) {
           bbox = shapeBbox(data)
-          eraseBboxRef.current.set(a.id, bbox)
+          eraseBboxRef.current.set(k, bbox)
         }
         if (!samples.some((s) => bboxNear(bbox!, s, rx, ry))) continue
         if (shapeSamplePoints(data).some((sp) => samples.some((s) => withinEllipse(sp, s, rx, ry)))) {
-          eraseTouchedShapesRef.current.add(a.id)
-          const el = annotationElRefs.current.get(a.id)
+          eraseTouchedShapesRef.current.add(k)
+          const el = annotationElRefs.current.get(k)
           if (el) el.style.display = 'none'
         }
       }
@@ -532,8 +536,17 @@ export default function AnnotationCanvas({
     if (!eraseRef.current) return
     eraseRef.current = null
     const p = propsRef.current
-    for (const id of eraseTouchedShapesRef.current) p.onDelete(id)
-    for (const [id, working] of eraseTouchedStrokesRef.current) {
+    // Touched annotations are tracked by their stable key: a stroke saved
+    // while it was being erased has changed id (temp -> server) since, and
+    // deleting the old temp id would leave the whole stroke on the page.
+    const idOf = new Map(p.annotations.map((a) => [keyOf(a), a.id]))
+    for (const k of eraseTouchedShapesRef.current) {
+      const id = idOf.get(k)
+      if (id) p.onDelete(id)
+    }
+    for (const [k, working] of eraseTouchedStrokesRef.current) {
+      const id = idOf.get(k)
+      if (!id) continue // already gone
       const runs = splitRuns(working.points)
       p.onDelete(id)
       for (const run of runs) {
@@ -856,8 +869,8 @@ export default function AnnotationCanvas({
         const isMarker = data.tool === 'highlighter'
         return (
           <path
-            key={a.id}
-            ref={register(a.id)}
+            key={keyOf(a)}
+            ref={register(keyOf(a))}
             d={strokePath(data.points, data, size)}
             fill={data.color}
             opacity={isMarker ? HIGHLIGHT_OPACITY : 1}
@@ -873,10 +886,10 @@ export default function AnnotationCanvas({
         const x2 = d.x2 * size.w
         const y2 = d.y2 * size.h
         const common = { stroke: d.color, strokeWidth: d.width, fill: 'none', style: { pointerEvents: 'none' as const } }
-        if (d.kind === 'line') return <line key={a.id} ref={register(a.id)} x1={x1} y1={y1} x2={x2} y2={y2} strokeLinecap="round" {...common} />
+        if (d.kind === 'line') return <line key={keyOf(a)} ref={register(keyOf(a))} x1={x1} y1={y1} x2={x2} y2={y2} strokeLinecap="round" {...common} />
         if (d.kind === 'rect')
-          return <rect key={a.id} ref={register(a.id)} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} {...common} />
-        return <ellipse key={a.id} ref={register(a.id)} cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={Math.abs(x2 - x1) / 2} ry={Math.abs(y2 - y1) / 2} {...common} />
+          return <rect key={keyOf(a)} ref={register(keyOf(a))} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} {...common} />
+        return <ellipse key={keyOf(a)} ref={register(keyOf(a))} cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={Math.abs(x2 - x1) / 2} ry={Math.abs(y2 - y1) / 2} {...common} />
       }
       return null
     })
