@@ -103,8 +103,11 @@ export default function NewNotebookDialog({
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="my-auto shrink-0 w-full max-w-sm rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl p-6"
+            className="my-auto flex max-h-full w-full max-w-sm flex-col rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl"
           >
+            {/* Header and buttons always visible; only the options scroll
+                when the keyboard leaves little room (iPad). */}
+            <div className="shrink-0 px-6 pt-6">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#7C83FF]/10 text-[#7C83FF]">
@@ -120,8 +123,11 @@ export default function NewNotebookDialog({
               </button>
             </div>
 
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-1">
             <input
               autoFocus
+              enterKeyHint="done"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -186,8 +192,9 @@ export default function NewNotebookDialog({
             </div>
 
             {error && <p className="mt-3 text-xs text-red-500">{error}</p>}
+            </div>
 
-            <div className="mt-5 flex gap-2">
+            <div className="shrink-0 flex gap-2 px-6 pb-6 pt-4">
               <button
                 onClick={onClose}
                 disabled={saving}
