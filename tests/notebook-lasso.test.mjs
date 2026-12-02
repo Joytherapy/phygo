@@ -1,0 +1,134 @@
+// Lasso in a notebook, in a real browser (Playwright) against the fake
+// Supabase, synthetic data only:
+//   - circling a stroke selects it; dragging the selection moves it, saved
+//     on the server as one update;
+//   - Undo puts it back where it was;
+//   - Delete from the selection bar removes it, Undo brings it back (a new
+//     row, the deleted one stays deleted).
+// Skipped when Playwright/Chromium are not installed on this machine.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import { startFakeSupabase, sessionCookie } from './support/fake-supabase.mjs';
+import { startApp } from './support/app.mjs';
+
+const FAKE_PORT = Number(process.env.FAKE_SUPABASE_PORT ?? 54799);
+const APP_PORT = Number(process.env.NOTEBOOK_LASSO_APP_PORT ?? 3803);
+const CHROMIUM = process.env.PLAYWRIGHT_CHROMIUM ?? '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+
+let playwright = null;
+for (const [base, name] of [[process.cwd() + '/', 'playwright'], ['/opt/node22/lib/node_modules/', 'playwright'], ['/opt/node-tools/', 'playwright-core']]) {
+  try {
+    playwright = createRequire(base)(name);
+    break;
+  } catch {}
+}
+const skip = !playwright || !fs.existsSync(CHROMIUM) ? 'Playwright/Chromium not available' : false;
+
+const U = { id: '8f000000-0000-4000-8000-000000000001', email: 'clinician@test.invalid', email_confirmed_at: '2026-01-01T00:00:00Z', role: 'authenticated' };
+const NB = '8f100000-0000-4000-8000-000000000002';
+const PAGE = '8f200000-0000-4000-8000-000000000002';
+const T = '2026-11-01T10:00:00.000Z';
+
+let fake;
+let app;
+let browser;
+before(async () => {
+  if (skip) return;
+  fake = await startFakeSupabase({
+    port: FAKE_PORT,
+    users: { 'tok-clin': U },
+    primaryKeys: { workspace_annotations: 'id' },
+    tables: {
+      profiles: [{ id: U.id, practice_stage: 'professional', professional_status: 'verified', plan: 'free', preferred_language: 'it' }],
+      workspace_notebooks: [{ id: NB, owner_id: U.id, folder_id: null, name: 'Quaderno sintetico', starred: false, last_opened_at: T, last_page_id: PAGE, created_at: T, updated_at: T, deleted_at: null }],
+      workspace_notebook_pages: [{ id: PAGE, notebook_id: NB, position: 0, template: 'blank', content: {}, created_at: T, updated_at: T }],
+      workspace_annotations: [],
+    },
+  });
+  app = await startApp({ fakeUrl: fake.url, port: APP_PORT });
+  browser = await playwright.chromium.launch({ executablePath: CHROMIUM });
+});
+after(async () => {
+  await browser?.close();
+  await app?.stop();
+  await fake?.close();
+});
+
+async function until(check, label) {
+  for (let i = 0; i < 80; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.fail(`timed out waiting for ${label}`);
+}
+
+const live = () => fake.state.tables.workspace_annotations.filter((a) => a.type === 'stroke' && !a.deleted_at);
+const firstX = (r) => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data).points[0][0];
+
+test('lasso: select, move, undo, delete, undo', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    const svg = page.locator('svg[preserveAspectRatio="none"]').first();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    const box = await svg.boundingBox();
+    const at = (x, y) => [box.x + x, box.y + y];
+
+    // A short stroke.
+    await page.getByRole('button', { name: 'Penna', exact: true }).click();
+    await page.mouse.move(...at(200, 200));
+    await page.mouse.down();
+    await page.mouse.move(...at(300, 230), { steps: 10 });
+    await page.mouse.up();
+    await until(() => live().length === 1, 'stroke saved');
+    const x0 = firstX(live()[0]);
+    const id0 = live()[0].id;
+
+    // Circle it with the lasso.
+    await page.getByRole('button', { name: /^Lazo/ }).click();
+    await page.mouse.move(...at(170, 170));
+    await page.mouse.down();
+    for (const [x, y] of [[340, 170], [340, 270], [170, 270], [170, 175]]) await page.mouse.move(...at(x, y), { steps: 6 });
+    await page.mouse.up();
+    await page.locator('[data-lasso-selection]').waitFor({ timeout: 5000 });
+
+    // Drag it 150px to the right.
+    await page.mouse.move(...at(250, 215));
+    await page.mouse.down();
+    await page.mouse.move(...at(400, 215), { steps: 10 });
+    await page.mouse.up();
+    await until(() => live().length === 1 && firstX(live()[0]) > x0 + 0.05, 'moved on the server');
+    assert.equal(live()[0].id, id0, 'moved in place, not copied');
+
+    // Undo: back where it was.
+    await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+    await until(() => Math.abs(firstX(live()[0]) - x0) < 1e-4, 'move undone on the server');
+
+    // Select again, delete from the bar.
+    await page.mouse.move(...at(170, 170));
+    await page.mouse.down();
+    for (const [x, y] of [[340, 170], [340, 270], [170, 270], [170, 175]]) await page.mouse.move(...at(x, y), { steps: 6 });
+    await page.mouse.up();
+    await page.getByRole('button', { name: 'Elimina selezione' }).click();
+    await until(() => live().length === 0, 'deleted on the server');
+
+    // Undo: the stroke is back (new row) at its place.
+    await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+    await until(() => live().length === 1, 'restored on the server');
+    assert.notEqual(live()[0].id, id0);
+    assert.ok(Math.abs(firstX(live()[0]) - x0) < 1e-4);
+
+    await page.reload();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(800);
+    assert.equal(await page.locator('svg[preserveAspectRatio="none"] path:not([data-lasso-loop])').count(), 1, 'one stroke after reload');
+  } finally {
+    await ctx.close();
+  }
+});

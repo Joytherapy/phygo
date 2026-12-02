@@ -8,7 +8,7 @@
 // — never a wall of buttons for every tool at once.
 
 import { useEffect, useRef, useState } from 'react'
-import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline } from 'lucide-react'
+import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso } from 'lucide-react'
 import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
@@ -57,6 +57,7 @@ export default function AnnotationToolbar({
   canRedo,
   onUndo,
   onRedo,
+  showLasso = false,
 }: {
   tool: AnnotationTool
   onToolChange: (t: AnnotationTool) => void
@@ -97,6 +98,8 @@ export default function AnnotationToolbar({
   canRedo: boolean
   onUndo: () => void
   onRedo: () => void
+  /** Offer the lasso (select and move ink). Notebooks only for now. */
+  showLasso?: boolean
 }) {
   const ui = useWorkspaceUi()
   const [moreOpen, setMoreOpen] = useState(false)
@@ -141,6 +144,11 @@ export default function AnnotationToolbar({
       <button onClick={() => onToolChange('eraser')} aria-label={ui.annotate.eraser} title={ui.annotate.eraser} className={btn(tool === 'eraser')}>
         <Eraser size={15} />
       </button>
+      {showLasso && (
+        <button onClick={() => onToolChange('lasso')} aria-label={ui.annotate.lasso} title={ui.annotate.lasso} className={btn(tool === 'lasso')}>
+          <Lasso size={15} />
+        </button>
+      )}
       <button onClick={() => onToolChange('text')} aria-label={ui.annotate.text} title={ui.annotate.text} className={btn(isText)}>
         <Type size={15} />
       </button>

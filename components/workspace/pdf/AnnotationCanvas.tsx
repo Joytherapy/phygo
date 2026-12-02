@@ -38,17 +38,25 @@
 //   - The live stroke stays on screen until the saved one has rendered, so
 //     nothing blinks when the pen lifts.
 //
+// LASSO (notebooks): circle strokes and shapes to select them, then drag the
+// selection to move it, or delete / duplicate it from the small bar above it.
+// Moving is a CSS-free SVG transform while the finger or Pencil is down
+// (nothing re-renders), saved once on lift as one undo step.
+//
 // Kept from the previous version: highlighter straight-line snap, partial
 // eraser (splits strokes, deletes touched shapes), eraser size cursor,
 // line/rect/ellipse tools. Annotations are rows in `workspace_annotations`;
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { Copy, Trash2 } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
+import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
+import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, selectionBounds } from '@/lib/workspace/lasso'
 
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
 const DRAWING_TOOLS: AnnotationTool[] = ['pen', 'highlighter', 'line', 'rect', 'ellipse']
@@ -224,6 +232,8 @@ function findScrollParent(el: Element | null): HTMLElement | null {
 
 type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point; lastTs: number }
 type EraseGesture = { kind: 'erase'; pointerId: number; pointerType: string }
+type LassoGesture = { kind: 'lasso'; pointerId: number; pointerType: string; points: Point[] }
+type MoveGesture = { kind: 'move'; pointerId: number; pointerType: string; start: Point; dx: number; dy: number; limits: { minDx: number; maxDx: number; minDy: number; maxDy: number } }
 type PanGesture = { kind: 'pan'; pointerId: number; el: HTMLElement; lastX: number; lastY: number; samples: Array<{ t: number; x: number; y: number }> }
 
 export default function AnnotationCanvas({
@@ -234,6 +244,8 @@ export default function AnnotationCanvas({
   onCreateStroke,
   onCreateShape,
   onDelete,
+  onReplace,
+  onMove,
   pageIsDark = false,
   eraserSize = 26,
 }: {
@@ -244,6 +256,11 @@ export default function AnnotationCanvas({
   onCreateStroke: (data: StrokeData) => void
   onCreateShape: (data: ShapeAnnotationData) => void
   onDelete: (id: string) => void
+  /** One undoable change: remove these annotations, add these. Returns the
+   *  new ids. When given, an eraser pass is saved through it as one step. */
+  onReplace?: (removeIds: string[], add: Array<{ type: 'stroke'; data: StrokeData } | { type: 'shape'; data: ShapeAnnotationData }>) => string[]
+  /** Lasso move, saved as one step. The lasso tool needs onReplace and onMove. */
+  onMove?: (updates: Array<{ id: string; data: StrokeData | ShapeAnnotationData }>) => void
   /** Is the paper dark? Picks the highlighter blend mode (not the app theme). */
   pageIsDark?: boolean
   /** On-screen diameter (px) of the eraser. */
@@ -266,6 +283,14 @@ export default function AnnotationCanvas({
   const drawRef = useRef<DrawGesture | null>(null)
   const eraseRef = useRef<EraseGesture | null>(null)
   const panRef = useRef<PanGesture | null>(null)
+  const lassoRef = useRef<LassoGesture | null>(null)
+  const moveRef = useRef<MoveGesture | null>(null)
+  const lassoPathRef = useRef<SVGPathElement>(null)
+  const selectionBoxRef = useRef<SVGRectElement>(null)
+  const selectionBarRef = useRef<HTMLDivElement>(null)
+  const movedPendingRef = useRef(false)
+  const [selected, setSelected] = useState<string[]>([])
+  const ui = useWorkspaceUi()
   const palmIdsRef = useRef<Set<number>>(new Set())
   const lastPenAtRef = useRef(0)
   const momentumRef = useRef<number | null>(null)
@@ -277,11 +302,23 @@ export default function AnnotationCanvas({
 
   const isDrawingTool = DRAWING_TOOLS.includes(tool)
   const eraserActive = tool === 'eraser'
-  const active = isDrawingTool || eraserActive
+  const lassoActive = tool === 'lasso'
+  const active = isDrawingTool || eraserActive || lassoActive
+  const busy = () => !!(drawRef.current || eraseRef.current || panRef.current || lassoRef.current || moveRef.current)
+
+  // The lasso selection, minus anything that has left the page since (undo,
+  // another device).
+  const liveSelected = useMemo(() => {
+    if (!selected.length) return selected
+    const ids = new Set(annotations.map((a) => a.id))
+    const kept = selected.filter((id) => ids.has(id))
+    return kept.length === selected.length ? selected : kept
+  }, [selected, annotations])
+  const selectedBounds = useMemo(() => (liveSelected.length ? selectionBounds(annotations, liveSelected) : null), [annotations, liveSelected])
 
   // Latest props for the window-level handlers (which are attached once).
-  const propsRef = useRef({ annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, eraserSize })
-  propsRef.current = { annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, eraserSize }
+  const propsRef = useRef({ annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected })
+  propsRef.current = { annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected }
 
   // --- sizing ---------------------------------------------------------------
 
@@ -543,6 +580,31 @@ export default function AnnotationCanvas({
     // while it was being erased has changed id (temp -> server) since, and
     // deleting the old temp id would leave the whole stroke on the page.
     const idOf = new Map(p.annotations.map((a) => [keyOf(a), a.id]))
+    if (p.onReplace) {
+      // One undo step for the whole pass: the touched strokes and shapes go,
+      // the pieces left over come in.
+      const removeIds: string[] = []
+      const add: Array<{ type: 'stroke'; data: StrokeData }> = []
+      for (const k of eraseTouchedShapesRef.current) {
+        const id = idOf.get(k)
+        if (id) removeIds.push(id)
+      }
+      for (const [k, working] of eraseTouchedStrokesRef.current) {
+        const id = idOf.get(k)
+        if (!id || !working.points.some((pt) => pt === null)) continue // already gone, or not actually erased
+        removeIds.push(id)
+        for (const run of splitRuns(working.points)) {
+          const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+          if (working.original.ink) data.ink = working.original.ink
+          add.push({ type: 'stroke', data })
+        }
+      }
+      if (removeIds.length) p.onReplace(removeIds, add)
+      eraseTouchedStrokesRef.current = new Map()
+      eraseTouchedShapesRef.current = new Set()
+      eraseBboxRef.current = new Map()
+      return
+    }
     for (const k of eraseTouchedShapesRef.current) {
       const id = idOf.get(k)
       if (id) p.onDelete(id)
@@ -571,6 +633,90 @@ export default function AnnotationCanvas({
     c.setAttribute('cy', String(clientY - r.top))
     c.setAttribute('r', String(propsRef.current.eraserSize / 2))
     c.style.display = ''
+  }
+
+  // --- lasso ------------------------------------------------------------------
+
+  const setLassoPath = (pts: Point[]) => {
+    const el = lassoPathRef.current
+    if (!el) return
+    if (pts.length < 2) {
+      el.style.display = 'none'
+      return
+    }
+    el.setAttribute('d', 'M' + pts.map((q) => { const v = toPx(q); return `${v.x.toFixed(1)},${v.y.toFixed(1)}` }).join(' L') + ' Z')
+    el.style.display = ''
+  }
+
+  const endLasso = (save: boolean) => {
+    const g = lassoRef.current
+    lassoRef.current = null
+    setLassoPath([])
+    if (!g || !save) return
+    const r = rectRef.current
+    const areaPx = r ? polygonArea(g.points) * r.width * r.height : 0
+    // A tap (or a scribble too small to be a loop) just clears the selection.
+    setSelected(g.points.length < 3 || areaPx < 100 ? [] : lassoSelect(propsRef.current.annotations, g.points))
+  }
+
+  /** Shifts the selected ink on screen while it is dragged (no re-render). */
+  const setMoveTransform = (dxPx: number, dyPx: number) => {
+    const t = dxPx || dyPx ? `translate(${dxPx.toFixed(2)} ${dyPx.toFixed(2)})` : null
+    const { annotations: anns, selected: sel } = propsRef.current
+    const set = new Set(sel)
+    const els: Array<Element | null> = anns.filter((a) => set.has(a.id)).map((a) => annotationElRefs.current.get(keyOf(a)) ?? null)
+    els.push(selectionBoxRef.current)
+    for (const el of els) {
+      if (!el) continue
+      if (t) el.setAttribute('transform', t)
+      else el.removeAttribute('transform')
+    }
+  }
+
+  const endMove = (save: boolean) => {
+    const g = moveRef.current
+    moveRef.current = null
+    document.removeEventListener('touchmove', blockEvent)
+    if (selectionBarRef.current) selectionBarRef.current.style.visibility = ''
+    if (!g) return
+    const p = propsRef.current
+    const movedPx = Math.hypot(g.dx * sizeRef.current.w, g.dy * sizeRef.current.h)
+    if (!save || movedPx < 1 || !p.onMove) {
+      setMoveTransform(0, 0)
+      return
+    }
+    const set = new Set(p.selected)
+    const updates = p.annotations.filter((a) => set.has(a.id)).map((a) => ({ id: a.id, data: moveAnnotationData(a, g.dx, g.dy) }))
+    // The shift stays on screen until the moved ink has rendered (no jump back).
+    movedPendingRef.current = true
+    p.onMove(updates)
+  }
+
+  const deleteSelection = () => {
+    const p = propsRef.current
+    if (!p.onReplace || !p.selected.length) return
+    p.onReplace(p.selected, [])
+    setSelected([])
+  }
+
+  const duplicateSelection = () => {
+    const p = propsRef.current
+    if (!p.onReplace || !p.selected.length) return
+    const set = new Set(p.selected)
+    const rows = p.annotations.filter((a) => set.has(a.id) && (a.type === 'stroke' || a.type === 'shape'))
+    const b = selectionBounds(rows, rows.map((a) => a.id))
+    if (!b) return
+    // The copy lands a little down and to the right, or the other way near the edge.
+    const lim = moveLimits(b)
+    const OFF = 0.03
+    const dx = lim.maxDx >= OFF ? OFF : Math.max(-OFF, lim.minDx)
+    const dy = lim.maxDy >= OFF ? OFF : Math.max(-OFF, lim.minDy)
+    const add = rows.map((a) =>
+      a.type === 'shape'
+        ? { type: 'shape' as const, data: moveAnnotationData(a, dx, dy) as ShapeAnnotationData }
+        : { type: 'stroke' as const, data: moveAnnotationData(a, dx, dy) as StrokeData }
+    )
+    setSelected(p.onReplace([], add))
   }
 
   // --- finger scrolling (pencil-only mode) ------------------------------------
@@ -655,6 +801,32 @@ export default function AnnotationCanvas({
       return
     }
 
+    const mv = moveRef.current
+    if (mv && e.pointerId === mv.pointerId) {
+      measure()
+      const n = toNorm(e.clientX, e.clientY)
+      if (!n) return
+      mv.dx = Math.min(mv.limits.maxDx, Math.max(mv.limits.minDx, n.x - mv.start.x))
+      mv.dy = Math.min(mv.limits.maxDy, Math.max(mv.limits.minDy, n.y - mv.start.y))
+      setMoveTransform(mv.dx * sizeRef.current.w, mv.dy * sizeRef.current.h)
+      return
+    }
+
+    const lasso = lassoRef.current
+    if (lasso && e.pointerId === lasso.pointerId) {
+      measure()
+      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+      for (const ev of events.length ? events : [e]) {
+        const n = toNorm(ev.clientX, ev.clientY)
+        if (!n) continue
+        const last = lasso.points[lasso.points.length - 1]
+        if (last && Math.hypot((n.x - last.x) * sizeRef.current.w, (n.y - last.y) * sizeRef.current.h) < 2) continue
+        lasso.points.push(n)
+      }
+      setLassoPath(lasso.points)
+      return
+    }
+
     const pan = panRef.current
     if (pan && e.pointerId === pan.pointerId) {
       const dx = e.clientX - pan.lastX
@@ -679,10 +851,14 @@ export default function AnnotationCanvas({
       endDraw(e.type === 'pointerup' || drawRef.current.pointerType === 'pen')
     } else if (eraseRef.current && e.pointerId === eraseRef.current.pointerId) {
       endErase()
+    } else if (lassoRef.current && e.pointerId === lassoRef.current.pointerId) {
+      endLasso(e.type === 'pointerup' || lassoRef.current.pointerType === 'pen')
+    } else if (moveRef.current && e.pointerId === moveRef.current.pointerId) {
+      endMove(e.type === 'pointerup' || moveRef.current.pointerType === 'pen')
     } else if (panRef.current && e.pointerId === panRef.current.pointerId) {
       endPan(e.type === 'pointerup')
     }
-    if (!drawRef.current && !eraseRef.current && !panRef.current) detachWindow()
+    if (!busy()) detachWindow()
   }
 
   const latestRef = useRef({ move: onWindowMove, up: onWindowUp })
@@ -736,7 +912,11 @@ export default function AnnotationCanvas({
       }
       const big = (e.width || 0) > PALM_CONTACT_PX || (e.height || 0) > PALM_CONTACT_PX
       const nearPen = now - lastPenAtRef.current < PALM_WINDOW_MS
-      const penDown = drawRef.current?.pointerType === 'pen' || eraseRef.current?.pointerType === 'pen'
+      const penDown =
+        drawRef.current?.pointerType === 'pen' ||
+        eraseRef.current?.pointerType === 'pen' ||
+        lassoRef.current?.pointerType === 'pen' ||
+        moveRef.current?.pointerType === 'pen'
       if (getPencilState().pencilOnly) {
         if (big || nearPen || penDown || panRef.current) {
           palmIdsRef.current.add(e.pointerId)
@@ -749,18 +929,39 @@ export default function AnnotationCanvas({
         return
       }
       // Finger draws (no Pencil used yet): a second finger is not writing.
-      if (drawRef.current || eraseRef.current) {
+      if (drawRef.current || eraseRef.current || lassoRef.current || moveRef.current) {
         if (drawRef.current?.pointerType === 'touch') endDraw(false)
+        if (lassoRef.current?.pointerType === 'touch') endLasso(false)
+        if (moveRef.current?.pointerType === 'touch') endMove(false)
         return
       }
     }
 
-    if (drawRef.current || eraseRef.current) return // one gesture at a time
+    if (drawRef.current || eraseRef.current || lassoRef.current || moveRef.current) return // one gesture at a time
 
     measure()
     const n = toNorm(e.clientX, e.clientY)
     if (!n) return
     const p = propsRef.current
+
+    if (p.tool === 'lasso') {
+      const b = p.selected.length ? selectionBounds(p.annotations, p.selected) : null
+      const r = rectRef.current
+      const padX = r ? 14 / r.width : 0
+      const padY = r ? 14 / r.height : 0
+      if (b && n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY) {
+        // Inside the selection: drag it.
+        moveRef.current = { kind: 'move', pointerId: e.pointerId, pointerType: type, start: n, dx: 0, dy: 0, limits: moveLimits(b) }
+        if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'
+      } else {
+        // Anywhere else: draw a new loop.
+        lassoRef.current = { kind: 'lasso', pointerId: e.pointerId, pointerType: type, points: [n] }
+        if (p.selected.length) setSelected([])
+      }
+      if (type === 'pen') document.addEventListener('touchmove', blockEvent, { passive: false })
+      attachWindow()
+      return
+    }
 
     if (p.tool === 'eraser') {
       eraseRef.current = { kind: 'erase', pointerId: e.pointerId, pointerType: type }
@@ -819,7 +1020,9 @@ export default function AnnotationCanvas({
     stopMomentum()
     if (drawRef.current?.pointerType === 'touch') endDraw(false)
     if (eraseRef.current?.pointerType === 'touch') endErase()
-    if (!drawRef.current && !eraseRef.current) detachWindow()
+    if (lassoRef.current?.pointerType === 'touch') endLasso(false)
+    if (moveRef.current?.pointerType === 'touch') endMove(false)
+    if (!busy()) detachWindow()
   }
   useEffect(() => onCancelTouchGestures(() => cancelTouchRef.current()), [])
 
@@ -828,6 +1031,9 @@ export default function AnnotationCanvas({
     return () => {
       if (drawRef.current) endDraw(false)
       if (eraseRef.current) endErase()
+      if (lassoRef.current) endLasso(false)
+      if (moveRef.current) endMove(false)
+      setSelected([])
       panRef.current = null
       stopMomentum()
       detachWindow()
@@ -835,6 +1041,29 @@ export default function AnnotationCanvas({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool])
+
+  // The moved ink has rendered at its new place: drop the drag offset.
+  useLayoutEffect(() => {
+    if (!movedPendingRef.current) return
+    movedPendingRef.current = false
+    setMoveTransform(0, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotations])
+
+  // Delete / Backspace removes the lasso selection (keyboard on iPad or desktop).
+  useEffect(() => {
+    if (!lassoActive || !liveSelected.length) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+      e.preventDefault()
+      deleteSelection()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lassoActive, liveSelected])
 
   // The saved stroke is now rendered: drop the live copy (no blink on lift).
   useLayoutEffect(() => {
@@ -899,6 +1128,19 @@ export default function AnnotationCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotations, pageIsDark, size])
 
+  const SEL_PAD = 8
+  const selBox =
+    lassoActive && selectedBounds && size.w > 0
+      ? {
+          x: selectedBounds.minX * size.w - SEL_PAD,
+          y: selectedBounds.minY * size.h - SEL_PAD,
+          w: (selectedBounds.maxX - selectedBounds.minX) * size.w + SEL_PAD * 2,
+          h: (selectedBounds.maxY - selectedBounds.minY) * size.h + SEL_PAD * 2,
+        }
+      : null
+  const barBtn =
+    'flex h-9 w-9 items-center justify-center rounded-lg text-ink/70 dark:text-white/70 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors'
+
   const previewCommon = { stroke: color, strokeWidth: width, fill: 'none', opacity: 0.85, style: { display: 'none', pointerEvents: 'none' as const } }
 
   return (
@@ -913,7 +1155,7 @@ export default function AnnotationCanvas({
           touchAction: active ? 'none' : undefined,
           WebkitTouchCallout: 'none',
           WebkitUserSelect: 'none',
-          cursor: eraserActive ? 'none' : isDrawingTool ? 'crosshair' : undefined,
+          cursor: eraserActive ? 'none' : isDrawingTool || lassoActive ? 'crosshair' : undefined,
         }}
         data-pencil-only={pencilOnly ? 'true' : undefined}
         onPointerDown={handlePointerDown}
@@ -929,6 +1171,34 @@ export default function AnnotationCanvas({
         {tool === 'line' && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
         {tool === 'rect' && <rect ref={rectPreviewRef} {...previewCommon} />}
         {tool === 'ellipse' && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
+        {lassoActive && (
+          <path
+            ref={lassoPathRef}
+            data-lasso-loop
+            fill="rgba(124,131,255,0.08)"
+            stroke="#7C83FF"
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+            strokeLinejoin="round"
+            style={{ display: 'none', pointerEvents: 'none' }}
+          />
+        )}
+        {selBox && (
+          <rect
+            ref={selectionBoxRef}
+            data-lasso-selection
+            x={selBox.x}
+            y={selBox.y}
+            width={selBox.w}
+            height={selBox.h}
+            rx={6}
+            fill="rgba(124,131,255,0.06)"
+            stroke="#7C83FF"
+            strokeWidth={1.25}
+            strokeDasharray="5 4"
+            style={{ pointerEvents: 'none' }}
+          />
+        )}
         {eraserActive && (
           <circle
             ref={eraserCursorRef}
@@ -947,6 +1217,21 @@ export default function AnnotationCanvas({
         className={`absolute inset-0 h-full w-full ${tool === 'highlighter' ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : ''}`}
         style={{ pointerEvents: 'none', willChange: 'transform', opacity: tool === 'highlighter' ? HIGHLIGHT_OPACITY : 1 }}
       />
+      {selBox && onReplace && (
+        <div
+          ref={selectionBarRef}
+          className="absolute z-30 flex items-center gap-0.5 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] p-0.5 shadow-lift"
+          style={{ left: Math.max(0, selBox.x), top: selBox.y >= 48 ? selBox.y - 46 : selBox.y + selBox.h + 6, pointerEvents: 'auto' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
+            <Copy size={16} />
+          </button>
+          <button type="button" onClick={deleteSelection} aria-label={ui.annotate.lassoDelete} title={ui.annotate.lassoDelete} className={barBtn}>
+            <Trash2 size={16} />
+          </button>
+        </div>
+      )}
     </>
   )
 }

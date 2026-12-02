@@ -1,0 +1,113 @@
+// Lasso selection for the ink layer: which strokes and shapes a drawn loop
+// encloses, the box around them, and their data moved by an offset.
+// Coordinates are normalized page units (0..1), as stored.
+
+import type { ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from './types'
+
+export type Point = { x: number; y: number }
+export type Bounds = { minX: number; minY: number; maxX: number; maxY: number }
+
+/** Even-odd ray casting. */
+export function pointInPolygon(p: Point, poly: Point[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+
+function shapePoints(d: ShapeAnnotationData): Point[] {
+  if (d.kind === 'line') {
+    const pts: Point[] = []
+    for (let i = 0; i <= 8; i++) pts.push({ x: d.x1 + ((d.x2 - d.x1) * i) / 8, y: d.y1 + ((d.y2 - d.y1) * i) / 8 })
+    return pts
+  }
+  const x = Math.min(d.x1, d.x2)
+  const y = Math.min(d.y1, d.y2)
+  const w = Math.abs(d.x2 - d.x1)
+  const h = Math.abs(d.y2 - d.y1)
+  const pts: Point[] = []
+  if (d.kind === 'rect') {
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8
+      pts.push({ x: x + t * w, y }, { x: x + t * w, y: y + h }, { x, y: y + t * h }, { x: x + w, y: y + t * h })
+    }
+    return pts
+  }
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2
+    pts.push({ x: x + w / 2 + (w / 2) * Math.cos(a), y: y + h / 2 + (h / 2) * Math.sin(a) })
+  }
+  return pts
+}
+
+function inkPoints(a: WorkspaceAnnotation): Point[] {
+  if (a.type === 'stroke') return ((a.data as StrokeData).points || []).map((p) => ({ x: p[0], y: p[1] }))
+  if (a.type === 'shape') return shapePoints(a.data as ShapeAnnotationData)
+  return []
+}
+
+/** Polygon area (normalized units), to tell a loop from a tap. */
+export function polygonArea(poly: Point[]): number {
+  let s = 0
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) s += (poly[j].x + poly[i].x) * (poly[j].y - poly[i].y)
+  return Math.abs(s / 2)
+}
+
+/**
+ * Ids of the strokes and shapes the loop encloses: more than half of their
+ * points inside, so a loop drawn a little loosely around a word still takes
+ * the whole word, and a neighbouring line it only clips is left alone.
+ */
+export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): string[] {
+  if (loop.length < 3) return []
+  const out: string[] = []
+  for (const a of annotations) {
+    const pts = inkPoints(a)
+    if (!pts.length) continue
+    let inside = 0
+    for (const p of pts) if (pointInPolygon(p, loop)) inside++
+    if (inside * 2 > pts.length) out.push(a.id)
+  }
+  return out
+}
+
+export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[]): Bounds | null {
+  const set = new Set(ids)
+  let b: Bounds | null = null
+  for (const a of annotations) {
+    if (!set.has(a.id)) continue
+    for (const p of inkPoints(a)) {
+      if (!b) b = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }
+      else {
+        if (p.x < b.minX) b.minX = p.x
+        if (p.x > b.maxX) b.maxX = p.x
+        if (p.y < b.minY) b.minY = p.y
+        if (p.y > b.maxY) b.maxY = p.y
+      }
+    }
+  }
+  return b
+}
+
+const r5 = (n: number) => Math.round(n * 1e5) / 1e5
+
+/** The annotation's data moved by (dx, dy); everything else unchanged. */
+export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: number): StrokeData | ShapeAnnotationData {
+  if (a.type === 'shape') {
+    const d = a.data as ShapeAnnotationData
+    return { ...d, x1: r5(d.x1 + dx), y1: r5(d.y1 + dy), x2: r5(d.x2 + dx), y2: r5(d.y2 + dy) }
+  }
+  const d = a.data as StrokeData
+  return {
+    ...d,
+    points: d.points.map((p): [number, number, number?] => (p.length > 2 && p[2] !== undefined ? [r5(p[0] + dx), r5(p[1] + dy), p[2]] : [r5(p[0] + dx), r5(p[1] + dy)])),
+  }
+}
+
+/** How far a selection may move and stay on the page. */
+export function moveLimits(b: Bounds) {
+  return { minDx: -b.minX, maxDx: 1 - b.maxX, minDy: -b.minY, maxDy: 1 - b.maxY }
+}

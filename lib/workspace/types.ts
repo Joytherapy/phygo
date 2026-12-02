@@ -197,7 +197,7 @@ export type WorkspaceAnnotation = {
 
 // Single source of truth for the reader's active tool, shared by the
 // toolbar, the pen/shape canvas, and the text-box layer.
-export type AnnotationTool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse'
+export type AnnotationTool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'line' | 'rect' | 'ellipse' | 'lasso'
 
 export type WorkspaceTag = {
   id: string

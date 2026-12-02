@@ -88,6 +88,8 @@ export default function NotebookPageView({
   onCreateAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
+  onReplaceAnnotations,
+  onMoveAnnotations,
   onChangePageSettings,
   savingStatus,
   canUndo,
@@ -107,6 +109,10 @@ export default function NotebookPageView({
   onCreateAnnotation: (annotation: NotebookCreatableAnnotation) => void
   onUpdateAnnotation: (id: string, data: Partial<TextAnnotationData> | Partial<ImageAnnotationData>) => void
   onDeleteAnnotation: (id: string) => void
+  /** One undoable gesture: remove some annotations, add others; returns the new ids. */
+  onReplaceAnnotations: (removeIds: string[], add: NotebookCreatableAnnotation[]) => string[]
+  /** One undoable lasso move. */
+  onMoveAnnotations: (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => void
   onChangePageSettings: (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => void
   savingStatus: 'idle' | 'saving' | 'saved'
   canUndo: boolean
@@ -498,6 +504,7 @@ export default function NotebookPageView({
           canRedo={canRedo}
           onUndo={onUndo}
           onRedo={onRedo}
+          showLasso
         />
       </div>
 
@@ -537,6 +544,8 @@ export default function NotebookPageView({
             onCreateStroke={(data) => onCreateAnnotation({ type: 'stroke', data })}
             onCreateShape={(data) => onCreateAnnotation({ type: 'shape', data })}
             onDelete={onDeleteAnnotation}
+            onReplace={onReplaceAnnotations}
+            onMove={onMoveAnnotations}
             pageIsDark={paperIsDark}
             eraserSize={eraserSize}
           />
