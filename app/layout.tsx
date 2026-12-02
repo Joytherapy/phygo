@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -27,6 +27,14 @@ export const metadata: Metadata = {
 
   icons: {
     icon: "/image.png",
+    apple: "/apple-touch-icon.png",
+  },
+
+  // Opened from the iPad home screen, PHYGO runs full screen like an app.
+  appleWebApp: {
+    capable: true,
+    title: "PHYGO",
+    statusBarStyle: "black",
   },
 
   title: "PHYGO — The Clinical Workspace for Physiotherapy",
@@ -55,6 +63,14 @@ export const metadata: Metadata = {
     description:
       "AI-drafted SOAP notes you review and approve, a clinical conditions library, 3D anatomy, exercise prescription and evidence tools — in one workspace for physiotherapists.",
   },
+};
+
+// User zoom stays enabled for accessibility; the notebook canvas handles its
+// own pinch gestures.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#0B0D12",
 };
 
 export default function RootLayout({
