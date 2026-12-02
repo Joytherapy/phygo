@@ -97,6 +97,12 @@ export async function startFakeSupabase({ port, tables = {}, users = {}, primary
       return send(200, { signedURL: `/object/sign/${key}?token=test` });
     }
     if (signOne && (req.method === 'GET' || req.method === 'HEAD')) {
+      // An object seeded with its bytes (state.storage.objects: { body, contentType }) is served as is.
+      const stored = state.storage.objects.get(`${signOne[1]}/${decodeURIComponent(signOne[2])}`);
+      if (stored?.body) {
+        res.writeHead(200, { ...cors, 'content-type': stored.contentType ?? 'application/octet-stream' });
+        return res.end(stored.body);
+      }
       // A 1x1 PNG stands in for any stored image.
       res.writeHead(200, { ...cors, 'content-type': 'image/png' });
       return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
