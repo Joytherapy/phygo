@@ -482,7 +482,10 @@ export default function NotebookPageView({
           onMarkerWidthChange={setMarkerWidth}
           eraserSize={eraserSize}
           onEraserSizeChange={setEraserSize}
-          onInsertImage={(data) => onCreateAnnotation({ type: 'image', data })}
+          onInsertImage={(data) => {
+            onCreateAnnotation({ type: 'image', data })
+            setTool('select') // tap the new image to move, resize, rotate or crop it
+          }}
           inkPalette={paperIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS}
           canUndo={canUndo}
           canRedo={canRedo}
@@ -512,6 +515,13 @@ export default function NotebookPageView({
             WebkitTouchCallout: 'none',
           }}
         >
+          {/* Under the ink: the Pencil writes on top of an image. */}
+          <ImageAnnotationLayer
+            annotations={imageAnnotations}
+            tool={tool}
+            onUpdate={onUpdateAnnotation}
+            onDelete={onDeleteAnnotation}
+          />
           <AnnotationCanvas
             annotations={inkAnnotations}
             tool={tool}
@@ -531,12 +541,6 @@ export default function NotebookPageView({
             fontSize={textFontSize}
             onSelectNote={(size) => size !== null && setTextFontSize(size)}
             onCreate={(data) => onCreateAnnotation({ type: 'text', data })}
-            onUpdate={onUpdateAnnotation}
-            onDelete={onDeleteAnnotation}
-          />
-          <ImageAnnotationLayer
-            annotations={imageAnnotations}
-            tool={tool}
             onUpdate={onUpdateAnnotation}
             onDelete={onDeleteAnnotation}
           />

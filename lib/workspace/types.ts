@@ -143,6 +143,10 @@ export type ImageAnnotationData = {
   storageKey: string
   naturalWidth: number
   naturalHeight: number
+  /** Clockwise degrees around the image's centre. */
+  rotation?: number
+  /** Cropped-away fraction of the original photo on each side (0..1). */
+  crop?: { l: number; t: number; r: number; b: number }
 }
 
 export type ShapeAnnotationData = {
