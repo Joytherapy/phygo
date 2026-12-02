@@ -16,6 +16,7 @@ import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
 import {
   ChevronLeft,
+  LayoutGrid,
   ChevronRight,
   Plus,
   Copy,
@@ -49,6 +50,7 @@ import AnnotationToolbar from '../pdf/AnnotationToolbar'
 import TextAnnotationLayer, { DEFAULT_FONT_SIZE } from '../pdf/TextAnnotationLayer'
 import ImageAnnotationLayer from '../pdf/ImageAnnotationLayer'
 import NoteSelectionPopup from './NoteSelectionPopup'
+import PageThumbnails from './PageThumbnails'
 
 export type NotebookCreatableAnnotation =
   | { type: 'stroke'; data: StrokeData }
@@ -101,6 +103,10 @@ export default function NotebookPageView({
   onAddPage,
   onDuplicatePage,
   onDeletePage,
+  notebookId,
+  pages,
+  onGoToPage,
+  onReorderPages,
 }: {
   page: WorkspaceNotebookPage
   pageIndex: number
@@ -124,6 +130,11 @@ export default function NotebookPageView({
   onAddPage: () => void
   onDuplicatePage: () => void
   onDeletePage: () => void
+  notebookId: string
+  /** Every page of the notebook, in order (for the thumbnails panel). */
+  pages: WorkspaceNotebookPage[]
+  onGoToPage: (pageId: string) => void
+  onReorderPages: (order: string[]) => void
 }) {
   const ui = useWorkspaceUi()
   const content = (page.content || {}) as { format?: NotebookPageFormat; paperColor?: string }
@@ -134,6 +145,7 @@ export default function NotebookPageView({
   const [fullscreen, setFullscreen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [thumbsOpen, setThumbsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
@@ -326,6 +338,17 @@ export default function NotebookPageView({
       <div className="flex items-center justify-between gap-2 border-b border-black/[0.09] dark:border-white/10 px-3 py-2 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 text-sm text-ink/70 dark:text-white/70">
           <button
+            onClick={() => setThumbsOpen((v) => !v)}
+            aria-label={ui.notebook.pages}
+            aria-pressed={thumbsOpen}
+            title={ui.notebook.pages}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+              thumbsOpen ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'hover:bg-ink/5 dark:hover:bg-white/10'
+            }`}
+          >
+            <LayoutGrid size={15} />
+          </button>
+          <button
             onClick={onPrevPage}
             disabled={pageIndex <= 0}
             aria-label="Previous page"
@@ -510,7 +533,19 @@ export default function NotebookPageView({
 
       {/* Fills whatever height is left below the toolbars — see the same
           change (and its rationale) in PdfViewer.tsx. */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto overscroll-contain py-6 px-4">
+      <div className="relative flex flex-1 min-h-0">
+      {thumbsOpen && (
+        <PageThumbnails
+          notebookId={notebookId}
+          pages={pages}
+          currentPageId={page.id}
+          currentAnnotations={annotations}
+          onSelect={onGoToPage}
+          onReorder={onReorderPages}
+          onClose={() => setThumbsOpen(false)}
+        />
+      )}
+      <div ref={scrollRef} className="flex-1 min-w-0 min-h-0 overflow-auto overscroll-contain py-6 px-4">
         <div ref={zoomBoxRef} className="relative mx-auto" style={{ width: paperWidth * zoom, height: paperHeight * zoom }}>
         <div
           ref={paperWrapRef}
@@ -570,6 +605,7 @@ export default function NotebookPageView({
         </div>
         {/* Outside the (possibly scaled) paper: it is position:fixed. */}
         <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
+      </div>
       </div>
     </div>
   )

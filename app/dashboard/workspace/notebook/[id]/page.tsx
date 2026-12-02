@@ -298,6 +298,27 @@ export default function WorkspaceNotebookPageRoute() {
     setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === json.page.id)))
   }
 
+  // Thumbnails panel: drag to reorder. Shown at once, then saved; if saving
+  // fails the order is read back from the server.
+  const handleReorderPages = async (order: string[]) => {
+    const byId = new Map(pages.map((p) => [p.id, p]))
+    if (order.length !== pages.length || !order.every((id) => byId.has(id))) return
+    const openId = currentPage?.id
+    setPages(order.map((id, position) => ({ ...byId.get(id)!, position })))
+    if (openId) setPageIndex(order.indexOf(openId))
+    const res = await fetch(`/api/workspace/notebooks/${params.id}/pages`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order }),
+    }).catch(() => null)
+    if (res?.ok) return
+    const fresh = await fetch(`/api/workspace/notebooks/${params.id}`).then((r) => r.json()).catch(() => null)
+    const freshPages: WorkspaceNotebookPage[] = fresh?.pages || []
+    if (!freshPages.length) return
+    setPages(freshPages)
+    if (openId) setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === openId)))
+  }
+
   const handleDeletePage = async () => {
     if (!currentPage || pages.length <= 1) return
     const deletingIndex = pageIndex
@@ -381,6 +402,10 @@ export default function WorkspaceNotebookPageRoute() {
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
             onDeletePage={handleDeletePage}
+            notebookId={notebook.id}
+            pages={pages}
+            onGoToPage={(id) => setPageIndex(Math.max(0, pages.findIndex((p) => p.id === id)))}
+            onReorderPages={handleReorderPages}
           />
         )}
       </div>
