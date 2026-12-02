@@ -142,6 +142,7 @@ test('lasso: select, move, undo, delete, undo', { skip }, async () => {
     const nb = await page.locator(`[data-text-id="${NOTE}"]`).boundingBox();
     const ox = nb.x - box.x;
     const oy = nb.y - box.y;
+    await page.getByRole('button', { name: /^Lazo/ }).click();
     await page.mouse.move(...at(ox - 30, oy - 30));
     await page.mouse.down();
     for (const [x, y] of [[ox + nb.width + 30, oy - 30], [ox + nb.width + 30, oy + nb.height + 30], [ox - 30, oy + nb.height + 30], [ox - 30, oy - 25]]) await page.mouse.move(...at(x, y), { steps: 6 });
