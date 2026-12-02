@@ -67,6 +67,8 @@ export default function PdfViewer({
   onCreateAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
+  onReplaceAnnotations,
+  onMoveAnnotations,
   onToggleBookmark,
   savingStatus,
   canUndo,
@@ -82,6 +84,10 @@ export default function PdfViewer({
   onCreateAnnotation: (pageNumber: number, annotation: CreatableAnnotation) => void
   onUpdateAnnotation: (id: string, data: Partial<TextAnnotationData> | Partial<ImageAnnotationData> | Partial<KnowledgeCardAnnotationData>) => void
   onDeleteAnnotation: (id: string) => void
+  /** One gesture that removes and adds annotations (eraser pass, lasso delete or duplicate), undone as one step. */
+  onReplaceAnnotations: (pageNumber: number, removeIds: string[], add: CreatableAnnotation[]) => string[]
+  /** A lasso move, undone as one step. */
+  onMoveAnnotations: (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => void
   onToggleBookmark: (pageNumber: number) => void
   savingStatus: 'idle' | 'saving' | 'saved'
   canUndo: boolean
@@ -176,6 +182,8 @@ export default function PdfViewer({
     () => annotations.filter((a) => a.page_number === pageNumber && a.type === 'image'),
     [annotations, pageNumber]
   )
+  // Text notes and images the lasso can pick up with the ink.
+  const pageBoxes = useMemo(() => [...pageText, ...pageImages], [pageText, pageImages])
   const pageKnowledgeCards = useMemo(
     () => annotations.filter((a) => a.page_number === pageNumber && a.type === 'knowledge_card'),
     [annotations, pageNumber]
@@ -353,6 +361,7 @@ export default function PdfViewer({
               onCreateAnnotation(pageNumber, { type: 'image', data })
               setTool('select') // tap the new image to move, resize, rotate or crop it
             }}
+            showLasso
             canUndo={canUndo}
             canRedo={canRedo}
             onUndo={onUndo}
@@ -531,6 +540,9 @@ export default function PdfViewer({
                   onCreateStroke={(data) => onCreateAnnotation(pageNumber, { type: 'stroke', data })}
                   onCreateShape={(data) => onCreateAnnotation(pageNumber, { type: 'shape', data })}
                   onDelete={onDeleteAnnotation}
+                  onReplace={(removeIds, add) => onReplaceAnnotations(pageNumber, removeIds, add)}
+                  onMove={onMoveAnnotations}
+                  boxes={pageBoxes}
                   eraserSize={eraserSize}
                 />
 

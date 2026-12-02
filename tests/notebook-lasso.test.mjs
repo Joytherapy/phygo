@@ -5,6 +5,7 @@
 //   - Undo puts it back where it was;
 //   - Delete from the selection bar removes it, Undo brings it back (a new
 //     row, the deleted one stays deleted).
+//   - a text note is circled and moved with the lasso too, and Undo puts it back;
 //   - on iPad (Pencil used, so a finger scrolls): circle with the Pencil,
 //     then drag the selection with a FINGER; it moves (field test, Dec 2026:
 //     the finger used to scroll the page instead).
@@ -33,6 +34,7 @@ const U = { id: '8f000000-0000-4000-8000-000000000001', email: 'clinician@test.i
 const NB = '8f100000-0000-4000-8000-000000000002';
 const PAGE = '8f200000-0000-4000-8000-000000000002';
 const T = '2026-11-01T10:00:00.000Z';
+const NOTE = '8f300000-0000-4000-8000-000000000077';
 
 let fake;
 let app;
@@ -47,7 +49,9 @@ before(async () => {
       profiles: [{ id: U.id, practice_stage: 'professional', professional_status: 'verified', plan: 'free', preferred_language: 'it' }],
       workspace_notebooks: [{ id: NB, owner_id: U.id, folder_id: null, name: 'Quaderno sintetico', starred: false, last_opened_at: T, last_page_id: PAGE, created_at: T, updated_at: T, deleted_at: null }],
       workspace_notebook_pages: [{ id: PAGE, notebook_id: NB, position: 0, template: 'blank', content: {}, created_at: T, updated_at: T }],
-      workspace_annotations: [],
+      workspace_annotations: [
+        { id: NOTE, owner_id: U.id, target_type: 'notebook_page', target_id: PAGE, page_number: null, type: 'text', data: { x: 0.55, y: 0.38, body: 'Nota sintetica', color: '#111111', fontSize: 14, width: 0.2 }, created_at: T, updated_at: T, deleted_at: null },
+      ],
     },
   });
   app = await startApp({ fakeUrl: fake.url, port: APP_PORT });
@@ -131,6 +135,29 @@ test('lasso: select, move, undo, delete, undo', { skip }, async () => {
     await svg.waitFor({ timeout: 20000 });
     await page.waitForTimeout(800);
     assert.equal(await page.locator('svg[preserveAspectRatio="none"] path:not([data-lasso-loop])').count(), 1, 'one stroke after reload');
+
+    // A text note: circle it, drag it, undo.
+    const note = () => fake.state.tables.workspace_annotations.find((r) => r.id === NOTE);
+    const noteData = () => (typeof note().data === 'string' ? JSON.parse(note().data) : note().data);
+    const nb = await page.locator(`[data-text-id="${NOTE}"]`).boundingBox();
+    const ox = nb.x - box.x;
+    const oy = nb.y - box.y;
+    await page.getByRole('button', { name: /^Lazo/ }).click();
+    await page.mouse.move(...at(ox - 30, oy - 30));
+    await page.mouse.down();
+    for (const [x, y] of [[ox + nb.width + 30, oy - 30], [ox + nb.width + 30, oy + nb.height + 30], [ox - 30, oy + nb.height + 30], [ox - 30, oy - 25]]) await page.mouse.move(...at(x, y), { steps: 6 });
+    await page.mouse.up();
+    await page.locator('[data-lasso-selection]').waitFor({ timeout: 5000 });
+    await page.mouse.move(...at(ox + nb.width / 2, oy + nb.height / 2));
+    await page.mouse.down();
+    await page.mouse.move(...at(ox + nb.width / 2 - 200, oy + nb.height / 2 - 100), { steps: 10 });
+    await page.mouse.up();
+    await until(() => noteData().x < 0.5, 'note moved on the server');
+    assert.equal(noteData().body, 'Nota sintetica', 'text kept');
+    const moved = await page.locator(`[data-text-id="${NOTE}"]`).boundingBox();
+    assert.ok(Math.abs(moved.x - (nb.x - 200)) < 4, `note on screen where it was dropped (${moved.x} vs ${nb.x - 200})`);
+    await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+    await until(() => Math.abs(noteData().x - 0.55) < 1e-4, 'note move undone');
   } finally {
     await ctx.close();
   }
