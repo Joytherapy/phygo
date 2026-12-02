@@ -8,11 +8,12 @@
 // — never a wall of buttons for every tool at once.
 
 import { useEffect, useRef, useState } from 'react'
-import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine } from 'lucide-react'
+import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline } from 'lucide-react'
 import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
 import { setPencilOnly, usePencilMode } from '@/lib/workspace/pencilMode'
+import { setEraserMode, useEraserMode } from '@/lib/workspace/eraserMode'
 import { FONT_SIZES, MAX_FONT_SIZE, MIN_FONT_SIZE, stepFontSize } from './TextAnnotationLayer'
 
 const WIDTHS = [2, 3.5, 5.5]
@@ -119,6 +120,7 @@ export default function AnnotationToolbar({
   const isInkTool = tool === 'pen' || tool === 'line' || tool === 'rect' || tool === 'ellipse'
   const isHighlighter = tool === 'highlighter'
   const isEraser = tool === 'eraser'
+  const eraserMode = useEraserMode()
   const isText = tool === 'text'
   const moreActive = MORE_TOOLS.includes(tool)
 
@@ -291,6 +293,23 @@ export default function AnnotationToolbar({
       {isEraser && (
         <>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
+          {/* Precise (cuts where it passes) vs whole stroke (GoodNotes "erase entire stroke"). */}
+          <div className="flex items-center gap-0.5 rounded-lg bg-ink/5 dark:bg-white/10 p-0.5">
+            {(['precise', 'stroke'] as const).map((m) => (
+              <button
+                key={m}
+                onClick={() => setEraserMode(m)}
+                aria-label={m === 'precise' ? ui.annotate.eraserPrecise : ui.annotate.eraserWholeStroke}
+                title={m === 'precise' ? ui.annotate.eraserPrecise : ui.annotate.eraserWholeStroke}
+                aria-pressed={eraserMode === m}
+                className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors ${
+                  eraserMode === m ? 'bg-white dark:bg-[#171821] text-[#7C83FF] shadow-sm' : 'text-ink/50 dark:text-white/50'
+                }`}
+              >
+                {m === 'precise' ? <Eraser size={15} /> : <Spline size={15} />}
+              </button>
+            ))}
+          </div>
           <div className="flex items-center gap-1">
             {ERASER_SIZES.map((s) => (
               <button

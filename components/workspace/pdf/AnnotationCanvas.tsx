@@ -47,6 +47,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
+import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
@@ -480,6 +481,7 @@ export default function AnnotationCanvas({
     const r = rectRef.current
     if (!r || r.width === 0 || samples.length === 0) return
     const { annotations: anns, eraserSize: es } = propsRef.current
+    const wholeStroke = getEraserMode() === 'stroke'
     const rx = es / 2 / r.width
     const ry = es / 2 / r.height
     for (const a of anns) {
@@ -507,6 +509,7 @@ export default function AnnotationCanvas({
             changed = true
           }
         }
+        if (changed && wholeStroke) working.points.fill(null) // touching a stroke erases all of it
         if (changed) {
           const el = annotationElRefs.current.get(k)
           if (el) {

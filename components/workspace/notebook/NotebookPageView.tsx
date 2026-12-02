@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
+import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
 import {
   ChevronLeft,
   ChevronRight,
@@ -289,6 +290,12 @@ export default function NotebookPageView({
       if (pinch) endPinch()
     }
   }, [paperWidth, paperHeight])
+
+  // Two-finger tap = undo, three-finger tap = redo (GoodNotes gestures).
+  useMultiFingerTap(scrollRef, (n) => {
+    if (n === 2 && canUndo) onUndo()
+    else if (n === 3 && canRedo) onRedo()
+  })
 
   // Same "currently-active drawing color/width" convention as PdfViewer —
   // AnnotationCanvas only ever draws with pen/highlighter/shape tools, so
