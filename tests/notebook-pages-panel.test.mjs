@@ -4,8 +4,10 @@
 //     deleted strokes, another notebook or another account;
 //   - PATCH /pages { order } saves the new order, and refuses an order that
 //     misses, repeats or adds a page;
-//   - in the browser: open the panel, drag page 3 above page 1 by its handle,
-//     the order is saved and the open page stays open.
+//   - in the browser: open the panel, drag page 3 above page 1 (mouse: press
+//     and move), the order is saved and the open page stays open;
+//   - with a finger (touch events, as on iPad): press and hold a thumbnail,
+//     drag it, it moves; a quick swipe scrolls and moves nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -101,7 +103,7 @@ test('reorder: saves a full order, refuses a wrong one', async () => {
   await call(`/api/workspace/notebooks/${NB}/pages`, { method: 'PATCH', body: JSON.stringify({ order: [P(1), P(2), P(3)] }) });
 });
 
-test('browser: drag page 3 to the top by its handle', { skip: noBrowser }, async () => {
+test('browser, mouse: drag page 3 to the top', { skip: noBrowser }, async () => {
   const browser = await playwright.chromium.launch({ executablePath: CHROMIUM });
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
@@ -117,12 +119,12 @@ test('browser: drag page 3 to the top by its handle', { skip: noBrowser }, async
     assert.equal(await thumbs.count(), 3);
     await pg.waitForFunction(() => document.querySelectorAll('[data-page-thumbnails] polyline').length >= 2, null, { timeout: 10000 });
 
-    const grip = thumbs.nth(2).locator('[data-thumb-grip]');
-    const g = await grip.boundingBox();
+    const third = await thumbs.nth(2).boundingBox();
     const first = await thumbs.nth(0).boundingBox();
-    await pg.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+    await pg.mouse.move(third.x + third.width / 2, third.y + 60);
     await pg.mouse.down();
-    await pg.mouse.move(first.x + 40, first.y + first.height / 2, { steps: 12 });
+    await pg.mouse.move(first.x + first.width / 2, first.y + 40, { steps: 12 });
+    await pg.locator('[data-thumb-ghost]').waitFor({ timeout: 2000 });
     await pg.mouse.up();
     for (let i = 0; i < 50 && positions()[0] !== P(3); i++) await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(positions(), [P(3), P(1), P(2)]);
@@ -130,8 +132,52 @@ test('browser: drag page 3 to the top by its handle', { skip: noBrowser }, async
     await pg.getByText('2 di 3').waitFor({ timeout: 5000 });
 
     // Tap a thumbnail: that page opens.
+    await pg.waitForTimeout(500); // a click right after a drop is the drop's own
     await thumbs.nth(0).locator('button').first().click();
     await pg.getByText('1 di 3').waitFor({ timeout: 5000 });
+  } finally {
+    await browser.close();
+  }
+});
+
+test('browser, finger: press and hold to lift a page; a quick swipe does not move it', { skip: noBrowser }, async () => {
+  await call(`/api/workspace/notebooks/${NB}/pages`, { method: 'PATCH', body: JSON.stringify({ order: [P(1), P(2), P(3)] }) });
+  const browser = await playwright.chromium.launch({ executablePath: CHROMIUM });
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: false, locale: 'it-IT', reducedMotion: 'reduce' });
+    const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+    await ctx.addCookies([{ name, value, url: app.url }]);
+    const pg = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(pg);
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+    await pg.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    await pg.getByRole('button', { name: 'Pagine', exact: true }).click();
+    const thumbs = pg.locator('[data-page-thumbnails] [data-thumb-id]');
+    await thumbs.nth(2).waitFor({ timeout: 20000 });
+    const third = await thumbs.nth(2).boundingBox();
+    const first = await thumbs.nth(0).boundingBox();
+    const sx = third.x + third.width / 2;
+    const sy = third.y + 60;
+
+    // Quick swipe (no hold): nothing moves.
+    await touch('touchStart', sx, sy);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', sx, sy - i * 30);
+    await touch('touchEnd');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(positions(), [P(1), P(2), P(3)], 'a swipe is a scroll, not a move');
+
+    // Hold, then drag to the top.
+    await pg.evaluate(() => (document.querySelector('[data-page-thumbnails] .overflow-y-auto').scrollTop = 0));
+    const t3 = await thumbs.nth(2).boundingBox();
+    await touch('touchStart', t3.x + t3.width / 2, t3.y + 60);
+    await new Promise((r) => setTimeout(r, 500));
+    await pg.locator('[data-thumb-ghost]').waitFor({ timeout: 2000 });
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) await touch('touchMove', t3.x + t3.width / 2, t3.y + 60 + ((first.y + 40 - (t3.y + 60)) * i) / steps);
+    await touch('touchEnd');
+    for (let i = 0; i < 50 && positions()[0] !== P(3); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(positions(), [P(3), P(1), P(2)]);
+    await pg.getByText('2 di 3').waitFor({ timeout: 5000 }); // page 1 is still open, now second: the lift opened nothing
   } finally {
     await browser.close();
   }

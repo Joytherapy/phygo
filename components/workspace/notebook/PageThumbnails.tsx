@@ -1,14 +1,18 @@
 'use client'
 
 // Page thumbnails for a notebook (GoodNotes-style page overview): every page
-// as a small picture of its paper and ink, tap one to open it, drag one by
-// its handle to move it. The order is saved once the page is dropped.
+// as a small picture of its paper and ink. Tap one to open it. To move a
+// page, press and hold its thumbnail (as on the iPhone Home Screen), then
+// drag: it lifts and follows the finger, the other pages make room live, and
+// the order is saved when it is dropped.
 //
-// The handle is the only part that drags (touch-action: none on it), so a
-// finger anywhere else on the panel still scrolls the list on iPad.
+// On iPad the hold is what tells a move from a scroll: a finger that moves
+// before HOLD_MS scrolls the list as usual; once the hold is reached the
+// list stops scrolling (touchmove is cancelled) and the page follows the
+// finger. With a mouse, pressing and moving a few pixels is enough.
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { GripVertical, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import {
   NOTEBOOK_PAGE_FORMATS,
@@ -22,6 +26,8 @@ import {
 type Ink = { type: 'stroke' | 'shape'; data: StrokeData | ShapeAnnotationData }
 
 const THUMB_W = 132
+const HOLD_MS = 350 // press and hold this long to lift a page (touch)
+const MOVE_SLOP = 8 // px a finger may wander during the hold
 const PAPER_REF_W = 800 // ink widths are in on-screen px of a page about this wide
 
 /** Moves `id` to the place of `overId` in `order`. */
@@ -97,16 +103,16 @@ export default function PageThumbnails({
   const ui = useWorkspaceUi()
   const [ink, setInk] = useState<Record<string, Ink[]>>({})
   const [order, setOrder] = useState<string[]>(() => pages.map((p) => p.id))
-  const [dragging, setDragging] = useState<string | null>(null)
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; dx: number; dy: number } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const dragRef = useRef<{ id: string; pointerId: number; start: string[] } | null>(null)
   const orderRef = useRef(order)
   orderRef.current = order
+  const suppressClickRef = useRef(false)
 
   // Follow page changes made elsewhere (add, duplicate, delete), except mid-drag.
   const pageKey = pages.map((p) => p.id).join(',')
   useEffect(() => {
-    if (!dragRef.current) setOrder(pages.map((p) => p.id))
+    if (!pressRef.current?.active) setOrder(pages.map((p) => p.id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageKey])
 
@@ -129,45 +135,170 @@ export default function PageThumbnails({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // --- press, hold, drag ---------------------------------------------------
+
+  type Press = { id: string; x0: number; y0: number; dx: number; dy: number; start: string[]; active: boolean; timer: ReturnType<typeof setTimeout> | null; touchId: number | null }
+  const pressRef = useRef<Press | null>(null)
+  const onReorderRef = useRef(onReorder)
+  onReorderRef.current = onReorder
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+
+    // Which page slot the finger is over, from the layout (offsetTop), not
+    // from what is drawn there: pages gliding to their new place are
+    // transformed and must not change the answer.
+    const thumbAt = (_x: number, y: number) => {
+      const r = list.getBoundingClientRect()
+      const yIn = y - r.top + list.scrollTop
+      const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
+      for (const el of els) if (yIn < el.offsetTop + el.offsetHeight) return el.dataset.thumbId
+      return els[els.length - 1]?.dataset.thumbId
+    }
+
+    const begin = (target: EventTarget | null, x: number, y: number, touchId: number | null) => {
+      const el = (target as HTMLElement | null)?.closest?.('[data-thumb-id]') as HTMLElement | null
+      if (!el || pressRef.current) return
+      const r = el.getBoundingClientRect()
+      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, dx: x - r.left, dy: y - r.top, start: orderRef.current, active: false, timer: null, touchId }
+      pressRef.current = p
+      if (touchId !== null) p.timer = setTimeout(() => activate(x, y), HOLD_MS)
+    }
+    const activate = (x: number, y: number) => {
+      const p = pressRef.current
+      if (!p || p.active) return
+      p.active = true
+      setDrag({ id: p.id, x, y, dx: p.dx, dy: p.dy })
+    }
+    const move = (x: number, y: number, e: Event) => {
+      const p = pressRef.current
+      if (!p) return
+      if (!p.active) {
+        const far = Math.hypot(x - p.x0, y - p.y0) > MOVE_SLOP
+        if (!far) return
+        if (p.touchId !== null) {
+          cancel() // the finger moved before the hold: it is a scroll
+          return
+        }
+        activate(x, y) // mouse: pressing and moving starts the drag
+      }
+      if (e.cancelable) e.preventDefault()
+      setDrag((d) => (d ? { ...d, x, y } : d))
+      const r = list.getBoundingClientRect()
+      if (y < r.top + 48) list.scrollTop -= 12
+      else if (y > r.bottom - 48) list.scrollTop += 12
+      const overId = thumbAt(x, y)
+      if (overId && overId !== p.id) setOrder((prev) => movePage(prev, p.id, overId))
+    }
+    const end = (commit: boolean) => {
+      const p = pressRef.current
+      if (!p) return
+      if (p.timer) clearTimeout(p.timer)
+      pressRef.current = null
+      if (!p.active) return
+      setDrag(null)
+      suppressClickRef.current = true // the lift is not a tap on the page
+      setTimeout(() => (suppressClickRef.current = false), 400)
+      if (!commit) {
+        setOrder(p.start)
+        return
+      }
+      const now = orderRef.current
+      if (now.join(',') !== p.start.join(',')) onReorderRef.current(now)
+    }
+    const cancel = () => {
+      const p = pressRef.current
+      if (p?.timer) clearTimeout(p.timer)
+      if (p && !p.active) pressRef.current = null
+      else end(false)
+    }
+
+    const touchOf = (e: TouchEvent) => {
+      const id = pressRef.current?.touchId
+      return Array.from(e.changedTouches).find((t) => t.identifier === id) ?? null
+    }
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return cancel()
+      const t = e.touches[0]
+      begin(e.target, t.clientX, t.clientY, t.identifier)
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      const t = touchOf(e)
+      if (t) move(t.clientX, t.clientY, e)
+    }
+    const onTouchEnd = (e: TouchEvent) => {
+      const t = touchOf(e)
+      if (!t) return
+      if (pressRef.current?.active && e.cancelable) e.preventDefault()
+      end(e.type === 'touchend')
+    }
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      begin(e.target, e.clientX, e.clientY, null)
+    }
+    const onMouseMove = (e: MouseEvent) => {
+      if (pressRef.current && pressRef.current.touchId === null) move(e.clientX, e.clientY, e)
+    }
+    const onMouseUp = () => {
+      if (pressRef.current && pressRef.current.touchId === null) end(true)
+    }
+    const onContextMenu = (e: Event) => {
+      if (pressRef.current) e.preventDefault() // no long-press menu on the thumbnail
+    }
+
+    list.addEventListener('touchstart', onTouchStart, { passive: true })
+    list.addEventListener('touchmove', onTouchMove, { passive: false })
+    list.addEventListener('touchend', onTouchEnd, { passive: false })
+    list.addEventListener('touchcancel', onTouchEnd, { passive: false })
+    list.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+    list.addEventListener('contextmenu', onContextMenu)
+    return () => {
+      cancel()
+      list.removeEventListener('touchstart', onTouchStart)
+      list.removeEventListener('touchmove', onTouchMove)
+      list.removeEventListener('touchend', onTouchEnd)
+      list.removeEventListener('touchcancel', onTouchEnd)
+      list.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+      list.removeEventListener('contextmenu', onContextMenu)
+    }
+  }, [])
+
+  // The other pages glide to their new place as the lifted one passes them
+  // (FLIP: measure, jump back, animate to zero).
+  const topsRef = useRef<Map<string, number>>(new Map())
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
+    const before = topsRef.current
+    const now = new Map<string, number>()
+    for (const el of els) {
+      const id = el.dataset.thumbId!
+      const top = el.offsetTop
+      now.set(id, top)
+      const prev = before.get(id)
+      if (prev === undefined || prev === top || !drag) continue
+      el.style.transition = 'none'
+      el.style.transform = `translateY(${prev - top}px)`
+      requestAnimationFrame(() => {
+        el.style.transition = 'transform 180ms ease-out'
+        el.style.transform = ''
+      })
+    }
+    topsRef.current = now
+  }, [order, drag])
+
   const byId = new Map(pages.map((p) => [p.id, p]))
   const currentInk: Ink[] = currentAnnotations
     .filter((a) => a.type === 'stroke' || a.type === 'shape')
     .map((a) => ({ type: a.type as Ink['type'], data: a.data as Ink['data'] }))
-
-  const onGripDown = (e: ReactPointerEvent, id: string) => {
-    e.preventDefault()
-    e.stopPropagation()
-    ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
-    dragRef.current = { id, pointerId: e.pointerId, start: order }
-    setDragging(id)
-  }
-
-  const onGripMove = (e: ReactPointerEvent) => {
-    const d = dragRef.current
-    if (!d || e.pointerId !== d.pointerId) return
-    const list = listRef.current
-    if (list) {
-      const r = list.getBoundingClientRect()
-      if (e.clientY < r.top + 40) list.scrollTop -= 10
-      else if (e.clientY > r.bottom - 40) list.scrollTop += 10
-    }
-    const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => (x as HTMLElement).dataset?.thumbId) as HTMLElement | undefined
-    const overId = el?.dataset.thumbId
-    if (overId && overId !== d.id) setOrder((prev) => movePage(prev, d.id, overId))
-  }
-
-  const onGripUp = (e: ReactPointerEvent) => {
-    const d = dragRef.current
-    if (!d || e.pointerId !== d.pointerId) return
-    dragRef.current = null
-    setDragging(null)
-    if (e.type === 'pointercancel') {
-      setOrder(d.start)
-      return
-    }
-    const now = orderRef.current
-    if (now.join(',') !== d.start.join(',')) onReorder(now)
-  }
+  const inkOf = (id: string) => (id === currentPageId ? currentInk : ink[id] || [])
+  const dragPage = drag ? byId.get(drag.id) : null
 
   return (
     <div
@@ -185,43 +316,52 @@ export default function PageThumbnails({
           <X size={14} />
         </button>
       </div>
-      <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3" style={{ touchAction: 'pan-y' }}>
+      <div
+        ref={listRef}
+        className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-4 space-y-3 select-none"
+        style={{ touchAction: drag ? 'none' : 'pan-y', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
+      >
         {order.map((id, i) => {
           const page = byId.get(id)
           if (!page) return null
           const current = id === currentPageId
+          const lifted = drag?.id === id
           const label = ui.notebook.pageN.replace('{n}', String(i + 1))
           return (
-            <div key={id} data-thumb-id={id} className={`relative ${dragging === id ? 'opacity-60' : ''}`}>
+            <div key={id} data-thumb-id={id} title={ui.notebook.reorderPage}>
               <button
-                onClick={() => onSelect(id)}
+                onClick={() => {
+                  if (!suppressClickRef.current) onSelect(id)
+                }}
                 aria-label={label}
                 aria-current={current ? 'page' : undefined}
-                className={`block rounded-lg p-1 transition-colors ${current ? 'ring-2 ring-[#7C83FF]' : 'ring-1 ring-black/10 dark:ring-white/10 hover:ring-[#7C83FF]/50'}`}
+                draggable={false}
+                className={`block rounded-lg p-1 transition-[box-shadow,opacity] ${
+                  lifted
+                    ? 'opacity-30 ring-2 ring-[#7C83FF]/40'
+                    : current
+                    ? 'ring-2 ring-[#7C83FF]'
+                    : 'ring-1 ring-black/10 dark:ring-white/10 hover:ring-[#7C83FF]/50'
+                }`}
               >
-                <Thumb page={page} ink={current ? currentInk : ink[id] || []} />
+                <Thumb page={page} ink={inkOf(id)} />
               </button>
-              <div className="mt-1 flex items-center justify-between">
-                <span className="text-[11px] tabular-nums text-ink/50 dark:text-white/40">{i + 1}</span>
-                <span
-                  role="button"
-                  aria-label={ui.notebook.reorderPage}
-                  title={ui.notebook.reorderPage}
-                  data-thumb-grip
-                  className="flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-ink/40 dark:text-white/40 hover:bg-ink/5 dark:hover:bg-white/10 active:cursor-grabbing"
-                  style={{ touchAction: 'none' }}
-                  onPointerDown={(e) => onGripDown(e, id)}
-                  onPointerMove={onGripMove}
-                  onPointerUp={onGripUp}
-                  onPointerCancel={onGripUp}
-                >
-                  <GripVertical size={14} />
-                </span>
-              </div>
+              <div className="mt-1 text-center text-[11px] tabular-nums text-ink/50 dark:text-white/40">{i + 1}</div>
             </div>
           )
         })}
       </div>
+      {drag && dragPage && (
+        // The lifted page, under the finger.
+        <div
+          aria-hidden
+          data-thumb-ghost
+          className="pointer-events-none fixed z-[90] rounded-lg bg-white dark:bg-[#171821] p-1 shadow-2xl ring-2 ring-[#7C83FF]"
+          style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, transform: 'scale(1.06) rotate(-1.5deg)', transformOrigin: `${drag.dx}px ${drag.dy}px` }}
+        >
+          <Thumb page={dragPage} ink={inkOf(dragPage.id)} />
+        </div>
+      )}
     </div>
   )
 }
