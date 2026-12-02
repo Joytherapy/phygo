@@ -8,10 +8,11 @@
 // — never a wall of buttons for every tool at once.
 
 import { useEffect, useRef, useState } from 'react'
-import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban } from 'lucide-react'
+import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine } from 'lucide-react'
 import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
+import { setPencilOnly, usePencilMode } from '@/lib/workspace/pencilMode'
 import { FONT_SIZES, MAX_FONT_SIZE, MIN_FONT_SIZE, stepFontSize } from './TextAnnotationLayer'
 
 const WIDTHS = [2, 3.5, 5.5]
@@ -98,6 +99,7 @@ export default function AnnotationToolbar({
 }) {
   const ui = useWorkspaceUi()
   const [moreOpen, setMoreOpen] = useState(false)
+  const { pencilOnly, pencilSeen } = usePencilMode()
   const moreRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -195,6 +197,20 @@ export default function AnnotationToolbar({
       <button onClick={onRedo} disabled={!canRedo} aria-label={ui.annotate.redo} title={ui.annotate.redo} className={`${btn(false)} disabled:opacity-30`}>
         <Redo2 size={15} />
       </button>
+
+      {/* Apple Pencil: shown once a stylus has been used on this device.
+          See lib/workspace/pencilMode.ts. */}
+      {pencilSeen && (
+        <button
+          onClick={() => setPencilOnly(!pencilOnly)}
+          aria-pressed={pencilOnly}
+          aria-label={pencilOnly ? ui.annotate.pencilOnlyOn : ui.annotate.pencilOnlyOff}
+          title={pencilOnly ? ui.annotate.pencilOnlyOn : ui.annotate.pencilOnlyOff}
+          className={btn(pencilOnly)}
+        >
+          {pencilOnly ? <PenLine size={15} /> : <Hand size={15} />}
+        </button>
+      )}
 
       {moreActive && <span className="ml-1 hidden sm:inline text-[11px] text-ink/30 dark:text-white/30">{moreLabel}</span>}
 

@@ -264,6 +264,9 @@ export default function WorkspaceDocumentPage() {
 
   const handleDeleteAnnotation = async (id: string) => {
     setAnnotations((prev) => prev.filter((a) => a.id !== id))
+    // A temp-* annotation isn't on the server yet: the create handler deletes
+    // the real row as soon as it lands and sees the temp one gone.
+    if (id.startsWith('temp-')) return
     await fetch(`/api/workspace/annotations/${id}`, { method: 'DELETE' })
   }
 
@@ -274,6 +277,7 @@ export default function WorkspaceDocumentPage() {
     setUndoStack((prev) => prev.slice(0, -1))
     setAnnotations((prev) => prev.filter((a) => a.id !== id))
     if (removed) setRedoStack((prev) => [...prev, removed])
+    if (id.startsWith('temp-')) return
     await fetch(`/api/workspace/annotations/${id}`, { method: 'DELETE' })
   }
 

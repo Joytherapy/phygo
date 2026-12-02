@@ -101,6 +101,10 @@ export type StrokeData = {
   color: string
   width: number
   points: Array<[number, number, number?]> // normalized 0..1 x, y, optional pressure
+  /** 'v2' = written with a pressure-sensitive pen (Apple Pencil): each point
+   *  carries its pressure and the stroke is drawn with variable width (see
+   *  AnnotationCanvas). Strokes without it render at uniform width. */
+  ink?: 'v2'
 }
 
 // `backgroundColor` is OPTIONAL and undefined/null by default — a text box
@@ -139,6 +143,10 @@ export type ImageAnnotationData = {
   storageKey: string
   naturalWidth: number
   naturalHeight: number
+  /** Clockwise degrees around the image's centre. */
+  rotation?: number
+  /** Cropped-away fraction of the original photo on each side (0..1). */
+  crop?: { l: number; t: number; r: number; b: number }
 }
 
 export type ShapeAnnotationData = {

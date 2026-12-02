@@ -5,6 +5,7 @@
 // page) is created. Each of these can still be changed later per-page from
 // inside the notebook editor (see NotebookPageView's page-settings popover).
 
+import { useVisualViewportHeight } from '@/lib/useVisualViewportHeight'
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X, Loader2, BookOpen } from 'lucide-react'
@@ -32,6 +33,7 @@ export default function NewNotebookDialog({
   folderId: string | null
   onCreated: (notebook: WorkspaceNotebook, page: WorkspaceNotebookPage) => void
 }) {
+  const viewport = useVisualViewportHeight(open)
   const ui = useWorkspaceUi()
   const [name, setName] = useState('')
   const [format, setFormat] = useState<NotebookPageFormat>('a4')
@@ -88,7 +90,11 @@ export default function NewNotebookDialog({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm px-4"
+          className="fixed inset-x-0 top-0 z-[60] flex flex-col items-center overflow-y-auto overscroll-contain bg-black/40 backdrop-blur-sm px-4 py-4"
+          // The iPad keyboard shrinks only the visual viewport: fit the
+          // overlay to it so the dialog is centred in the visible part and
+          // can scroll there, instead of sitting under the keyboard.
+          style={{ height: viewport?.height ?? '100%', top: viewport?.top ?? 0 }}
           onClick={onClose}
         >
           <motion.div
@@ -97,8 +103,11 @@ export default function NewNotebookDialog({
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl p-6"
+            className="my-auto flex max-h-full w-full max-w-sm flex-col rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl"
           >
+            {/* Header and buttons always visible; only the options scroll
+                when the keyboard leaves little room (iPad). */}
+            <div className="shrink-0 px-6 pt-6">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#7C83FF]/10 text-[#7C83FF]">
@@ -114,8 +123,11 @@ export default function NewNotebookDialog({
               </button>
             </div>
 
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-1">
             <input
               autoFocus
+              enterKeyHint="done"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -180,8 +192,9 @@ export default function NewNotebookDialog({
             </div>
 
             {error && <p className="mt-3 text-xs text-red-500">{error}</p>}
+            </div>
 
-            <div className="mt-5 flex gap-2">
+            <div className="shrink-0 flex gap-2 px-6 pb-6 pt-4">
               <button
                 onClick={onClose}
                 disabled={saving}
