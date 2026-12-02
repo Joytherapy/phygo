@@ -5,6 +5,9 @@
 //   - Undo puts it back where it was;
 //   - Delete from the selection bar removes it, Undo brings it back (a new
 //     row, the deleted one stays deleted).
+//   - on iPad (Pencil used, so a finger scrolls): circle with the Pencil,
+//     then drag the selection with a FINGER; it moves (field test, Dec 2026:
+//     the finger used to scroll the page instead).
 // Skipped when Playwright/Chromium are not installed on this machine.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -128,6 +131,52 @@ test('lasso: select, move, undo, delete, undo', { skip }, async () => {
     await svg.waitFor({ timeout: 20000 });
     await page.waitForTimeout(800);
     assert.equal(await page.locator('svg[preserveAspectRatio="none"] path:not([data-lasso-loop])').count(), 1, 'one stroke after reload');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('iPad: Pencil circles, a finger drags the selection', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    const svg = page.locator('svg[preserveAspectRatio="none"]').first();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    const known = new Set(fake.state.tables.workspace_annotations.map((r) => r.id));
+
+    // Synthetic pointer events with the iPad's pointer types.
+    const gesture = (type, id, pts) =>
+      page.evaluate(
+        ({ type, id, pts }) => {
+          const svg = document.querySelector('svg[preserveAspectRatio="none"]');
+          const r = svg.getBoundingClientRect();
+          const ev = (kind, [x, y], target) =>
+            target.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: id, pointerType: type, isPrimary: true, clientX: r.left + x, clientY: r.top + y, pressure: type === 'pen' ? 0.5 : 0, width: type === 'touch' ? 20 : 1, height: type === 'touch' ? 20 : 1 }));
+          ev('pointerdown', pts[0], svg);
+          for (const p of pts.slice(1)) ev('pointermove', p, window);
+          ev('pointerup', pts[pts.length - 1], window);
+        },
+        { type, id, pts }
+      );
+    const line = (x0, y0, x1, y1, n = 12) => Array.from({ length: n + 1 }, (_, i) => [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]);
+
+    await page.getByRole('button', { name: 'Penna', exact: true }).click();
+    await gesture('pen', 11, line(500, 500, 600, 520));
+    await until(() => live().some((r) => !known.has(r.id)), 'pencil stroke saved');
+    const row = live().find((r) => !known.has(r.id));
+    const x0 = firstX(row);
+
+    await page.getByRole('button', { name: /^Lazo/ }).click();
+    await gesture('pen', 12, [...line(470, 470, 640, 470, 6), ...line(640, 470, 640, 560, 6), ...line(640, 560, 470, 560, 6), ...line(470, 560, 470, 475, 6)]);
+    await page.locator('[data-lasso-selection]').waitFor({ timeout: 5000 });
+
+    await page.waitForTimeout(600); // past the palm window after the Pencil lifts
+    await gesture('touch', 13, line(550, 510, 700, 510));
+    await until(() => firstX(live().find((r) => r.id === row.id)) > x0 + 0.05, 'moved by the finger');
   } finally {
     await ctx.close();
   }

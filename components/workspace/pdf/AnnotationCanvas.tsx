@@ -692,6 +692,18 @@ export default function AnnotationCanvas({
     p.onMove(updates)
   }
 
+  /** Is this point (normalized) on the current lasso selection's box? */
+  const onSelection = (n: Point): boolean => {
+    const p = propsRef.current
+    if (p.tool !== 'lasso' || !p.selected.length) return false
+    const b = selectionBounds(p.annotations, p.selected)
+    const r = rectRef.current
+    if (!b || !r) return false
+    const padX = 16 / r.width
+    const padY = 16 / r.height
+    return n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY
+  }
+
   const deleteSelection = () => {
     const p = propsRef.current
     if (!p.onReplace || !p.selected.length) return
@@ -708,7 +720,7 @@ export default function AnnotationCanvas({
     if (!b) return
     // The copy lands a little down and to the right, or the other way near the edge.
     const lim = moveLimits(b)
-    const OFF = 0.03
+    const OFF = 0.05
     const dx = lim.maxDx >= OFF ? OFF : Math.max(-OFF, lim.minDx)
     const dy = lim.maxDy >= OFF ? OFF : Math.max(-OFF, lim.minDy)
     const add = rows.map((a) =>
@@ -918,15 +930,23 @@ export default function AnnotationCanvas({
         lassoRef.current?.pointerType === 'pen' ||
         moveRef.current?.pointerType === 'pen'
       if (getPencilState().pencilOnly) {
-        if (big || nearPen || penDown || panRef.current) {
+        if (big || penDown || panRef.current || (nearPen && !lassoActive)) {
           palmIdsRef.current.add(e.pointerId)
           return
         }
-        const el = findScrollParent(svgRef.current)
-        if (!el) return
-        panRef.current = { kind: 'pan', pointerId: e.pointerId, el, lastX: e.clientX, lastY: e.clientY, samples: [{ t: now, x: e.clientX, y: e.clientY }] }
-        attachWindow()
-        return
+        // Lasso: a finger on the selection drags it (as in GoodNotes); a
+        // finger anywhere else still scrolls the page.
+        measure()
+        const at = toNorm(e.clientX, e.clientY)
+        const dragSelection = !!at && onSelection(at) && !drawRef.current && !eraseRef.current && !lassoRef.current && !moveRef.current
+        if (!dragSelection) {
+          const el = findScrollParent(svgRef.current)
+          if (!el) return
+          panRef.current = { kind: 'pan', pointerId: e.pointerId, el, lastX: e.clientX, lastY: e.clientY, samples: [{ t: now, x: e.clientX, y: e.clientY }] }
+          attachWindow()
+          return
+        }
+        // else: falls through to the lasso code below, like the Pencil.
       }
       // Finger draws (no Pencil used yet): a second finger is not writing.
       if (drawRef.current || eraseRef.current || lassoRef.current || moveRef.current) {
@@ -946,10 +966,7 @@ export default function AnnotationCanvas({
 
     if (p.tool === 'lasso') {
       const b = p.selected.length ? selectionBounds(p.annotations, p.selected) : null
-      const r = rectRef.current
-      const padX = r ? 14 / r.width : 0
-      const padY = r ? 14 / r.height : 0
-      if (b && n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY) {
+      if (b && onSelection(n)) {
         // Inside the selection: drag it.
         moveRef.current = { kind: 'move', pointerId: e.pointerId, pointerType: type, start: n, dx: 0, dy: 0, limits: moveLimits(b) }
         if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'

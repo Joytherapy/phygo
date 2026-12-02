@@ -56,11 +56,13 @@ export function polygonArea(poly: Point[]): number {
   return Math.abs(s / 2)
 }
 
-/**
- * Ids of the strokes and shapes the loop encloses: more than half of their
- * points inside, so a loop drawn a little loosely around a word still takes
- * the whole word, and a neighbouring line it only clips is left alone.
- */
+// Share of a stroke's points that must fall inside the loop. A third: a loop
+// drawn quickly around handwriting often cuts through the tops and tails of
+// the letters (field test on iPad, Dec 2026), and those strokes must still
+// come along; a neighbouring line the loop only grazes is left alone.
+const SELECT_SHARE = 1 / 3
+
+/** Ids of the strokes and shapes the loop encloses (see SELECT_SHARE). */
 export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): string[] {
   if (loop.length < 3) return []
   const out: string[] = []
@@ -69,7 +71,7 @@ export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): 
     if (!pts.length) continue
     let inside = 0
     for (const p of pts) if (pointInPolygon(p, loop)) inside++
-    if (inside * 2 > pts.length) out.push(a.id)
+    if (inside >= pts.length * SELECT_SHARE) out.push(a.id)
   }
   return out
 }
