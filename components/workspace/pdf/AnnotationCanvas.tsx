@@ -175,8 +175,22 @@
 //      long press with the Pencil could start a selection / magnifier loupe
 //      mid-stroke. The canvas now uses `select-none` (prefixed by
 //      autoprefixer) and `-webkit-touch-callout: none`.
-//   5. The page rect is measured once per gesture instead of on every
-//      coalesced sample (no layout reads in the hot path).
+//   5. The page rect is re-measured once per pointer event (not per
+//      coalesced sample), so the line stays glued to the paper even if the
+//      page scrolls under it.
+//
+// IPAD RETEST PASS (Dec 2026, "jumps, blinks and lags" on a real iPad):
+//   6. LAG: the live stroke was a <path> inside the same SVG as every saved
+//      stroke, on top of a paper whose ruled/grid background is a CSS
+//      gradient. Each frame Safari re-rasterised that whole area. The live
+//      stroke is now drawn on its own <canvas> layer (GPU-composited,
+//      `will-change`), so a frame only redraws one short path.
+//   7. BLINK: the live stroke was drawn at 85% opacity and the saved one at
+//      100%, so every stroke visibly changed darkness the moment the pen
+//      lifted. Both now use the same opacity.
+//   8. JUMPS: while the Pencil is down, every touchmove on the page is
+//      cancelled (a resting palm could otherwise pan or rubber-band the
+//      page mid-letter).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
@@ -194,6 +208,11 @@ const HIGHLIGHT_OPACITY = 0.6
 
 type Point = { x: number; y: number }
 type Bbox = { minX: number; minY: number; maxX: number; maxY: number }
+
+// See JUMPS (point 8) above: while the Pencil is down nothing may pan the page.
+function blockTouchMove(e: TouchEvent) {
+  if (e.cancelable) e.preventDefault()
+}
 
 function clamp01(n: number) {
   return Math.min(1, Math.max(0, n))
@@ -421,7 +440,9 @@ export default function AnnotationCanvas({
   // The four possible live-preview elements — see SPEED/FLUIDITY PASS above.
   // Exactly one is relevant for the current `tool`; all four stay mounted
   // (hidden) so their refs are always ready before a stroke can start.
-  const freehandPreviewRef = useRef<SVGPathElement>(null)
+  // Live freehand stroke: drawn on its own canvas layer (see LAG above).
+  const inkCanvasRef = useRef<HTMLCanvasElement>(null)
+  const inkSizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 0, h: 0, dpr: 1 })
   const linePreviewRef = useRef<SVGLineElement>(null)
   const rectPreviewRef = useRef<SVGRectElement>(null)
   const ellipsePreviewRef = useRef<SVGEllipseElement>(null)
@@ -441,6 +462,8 @@ export default function AnnotationCanvas({
     tool: AnnotationTool
     committedD: string
     segCommitted: number
+    color: string
+    width: number
   } | null>(null)
   // Coalesced points collected since the last animation-frame flush — see
   // the MOTION/PERFORMANCE note above.
@@ -493,6 +516,48 @@ export default function AnnotationCanvas({
   // Applies whatever points have accumulated in `pendingPointsRef` since the
   // last frame straight to the relevant preview element's DOM attributes —
   // no React state, no re-render (see SPEED/FLUIDITY PASS above).
+  // --- live ink canvas (see LAG above) ---
+  const prepareInkCanvas = (rect: DOMRect) => {
+    const canvas = inkCanvasRef.current
+    if (!canvas) return
+    const dpr = Math.min(window.devicePixelRatio || 1, 3)
+    const w = rect.width
+    const h = rect.height
+    const pw = Math.round(w * dpr)
+    const ph = Math.round(h * dpr)
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw
+      canvas.height = ph
+    }
+    inkSizeRef.current = { w, h, dpr }
+  }
+
+  const clearInk = () => {
+    const canvas = inkCanvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+  }
+
+  // `d` is in CSS pixels of the page (see toPx below).
+  const drawInk = (d: string, strokeColor: string, strokeWidth: number) => {
+    const canvas = inkCanvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx || !d) return
+    const { dpr } = inkSizeRef.current
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.strokeStyle = strokeColor
+    ctx.lineWidth = strokeWidth
+    ctx.stroke(new Path2D(d))
+  }
+
+  const toPx = (p: Point): Point => ({ x: p.x * inkSizeRef.current.w, y: p.y * inkSizeRef.current.h })
+
   const flushPending = () => {
     rafRef.current = null
     const state = stateRef.current
@@ -519,10 +584,10 @@ export default function AnnotationCanvas({
       // differs from what finish() will persist); at 3+ points, bake
       // permanently-settled segments once and only recompute the short
       // still-provisional tail every frame.
+      // Same Catmull-Rom geometry as the saved stroke, built in page pixels
+      // for the canvas (see LAG above).
       if (points.length < 3) {
-        if (freehandPreviewRef.current) {
-          freehandPreviewRef.current.setAttribute('d', smoothPath(points))
-        }
+        drawInk(smoothPath(points.map(toPx)), state.color, state.width)
       } else {
         while (points.length - state.segCommitted >= 3) {
           const i = state.segCommitted
@@ -530,7 +595,7 @@ export default function AnnotationCanvas({
           const p1 = points[i]
           const p2 = points[i + 1]
           const p3 = points[i + 2]
-          state.committedD += catmullSegment(p0, p1, p2, p3)
+          state.committedD += catmullSegment(toPx(p0), toPx(p1), toPx(p2), toPx(p3))
           state.segCommitted++
         }
         let tail = ''
@@ -539,11 +604,9 @@ export default function AnnotationCanvas({
           const p1 = points[i]
           const p2 = points[i + 1]
           const p3 = points[i + 2] ?? p2
-          tail += catmullSegment(p0, p1, p2, p3)
+          tail += catmullSegment(toPx(p0), toPx(p1), toPx(p2), toPx(p3))
         }
-        if (freehandPreviewRef.current) {
-          freehandPreviewRef.current.setAttribute('d', state.committedD + tail)
-        }
+        drawInk(state.committedD + tail, state.color, state.width)
       }
     } else {
       const end = pending[pending.length - 1]
@@ -559,7 +622,7 @@ export default function AnnotationCanvas({
   }
 
   const hidePreviews = () => {
-    if (freehandPreviewRef.current) freehandPreviewRef.current.style.display = 'none'
+    clearInk()
     if (linePreviewRef.current) linePreviewRef.current.style.display = 'none'
     if (rectPreviewRef.current) rectPreviewRef.current.style.display = 'none'
     if (ellipsePreviewRef.current) ellipsePreviewRef.current.style.display = 'none'
@@ -581,6 +644,7 @@ export default function AnnotationCanvas({
     window.removeEventListener('pointermove', stableHandlers.move)
     window.removeEventListener('pointerup', stableHandlers.up)
     window.removeEventListener('pointercancel', stableHandlers.up)
+    document.removeEventListener('touchmove', blockTouchMove)
     if (!state) {
       hidePreviews()
       return
@@ -630,12 +694,16 @@ export default function AnnotationCanvas({
     window.removeEventListener('pointermove', stableHandlers.move)
     window.removeEventListener('pointerup', stableHandlers.up)
     window.removeEventListener('pointercancel', stableHandlers.up)
+    document.removeEventListener('touchmove', blockTouchMove)
     hidePreviews()
   }
 
   const handleWindowMove = (e: PointerEvent) => {
     if (!stateRef.current) return
     if (activePointerRef.current && e.pointerId !== activePointerRef.current.id) return
+    // Re-measure once per event: if the page scrolled, the line must stay
+    // on the paper rather than jump (see point 5 above).
+    gestureRectRef.current = svgRef.current?.getBoundingClientRect() ?? gestureRectRef.current
     // getCoalescedEvents() returns every raw sample the OS/browser batched
     // since the last dispatched event (can be several on a fast stylus
     // stroke) — collecting all of them keeps full curve fidelity even
@@ -861,6 +929,7 @@ export default function AnnotationCanvas({
     }
     activePointerRef.current = { id: e.pointerId, type, mode: 'draw' }
     previewAwaitingCommitRef.current = false
+    if (type === 'pen') document.addEventListener('touchmove', blockTouchMove, { passive: false })
     // Freehand tools grow `points` one sample at a time (pushed in
     // flushPending); shape tools keep it fixed at [start, end] and just
     // overwrite index 1 every frame — see flushPending/finish above.
@@ -868,17 +937,21 @@ export default function AnnotationCanvas({
       start: p,
       points: FREEHAND_TOOLS.includes(tool) ? [p] : [p, p],
       tool,
-      committedD: `M ${p.x} ${p.y}`,
+      committedD: '',
       segCommitted: 0,
+      color,
+      width,
     }
     pendingPointsRef.current = []
 
     // Show + initialize this stroke's preview element directly via its DOM
     // ref — nothing about starting a stroke should wait for a React
     // re-render (see SPEED/FLUIDITY PASS above).
-    if (FREEHAND_TOOLS.includes(tool) && freehandPreviewRef.current) {
-      freehandPreviewRef.current.style.display = ''
-      freehandPreviewRef.current.setAttribute('d', `M ${p.x} ${p.y}`)
+    if (FREEHAND_TOOLS.includes(tool)) {
+      if (gestureRectRef.current) prepareInkCanvas(gestureRectRef.current)
+      clearInk()
+      const start = toPx(p)
+      stateRef.current.committedD = `M ${start.x} ${start.y}`
     } else if (tool === 'line' && linePreviewRef.current) {
       linePreviewRef.current.style.display = ''
       setLineAttrs(linePreviewRef.current, p, p)
@@ -1004,7 +1077,7 @@ export default function AnnotationCanvas({
   useLayoutEffect(() => {
     if (!previewAwaitingCommitRef.current) return
     previewAwaitingCommitRef.current = false
-    if (!stateRef.current && freehandPreviewRef.current) freehandPreviewRef.current.style.display = 'none'
+    if (!stateRef.current) clearInk()
   }, [annotations])
 
   // Safety net: if the saved stroke never arrives (save failed and the
@@ -1014,7 +1087,7 @@ export default function AnnotationCanvas({
     const t = setTimeout(() => {
       if (previewAwaitingCommitRef.current && !stateRef.current) {
         previewAwaitingCommitRef.current = false
-        if (freehandPreviewRef.current) freehandPreviewRef.current.style.display = 'none'
+        clearInk()
       }
     }, 1500)
     return () => clearTimeout(t)
@@ -1055,6 +1128,7 @@ export default function AnnotationCanvas({
   }, [tool])
 
   return (
+    <>
     <svg
       ref={svgRef}
       viewBox="0 0 1 1"
@@ -1078,21 +1152,6 @@ export default function AnnotationCanvas({
           mounted (one per tool family) so their refs exist before a stroke
           can start; hidden via `display: none` until handlePointerDown
           shows the relevant one, and updated imperatively from then on. */}
-      {FREEHAND_TOOLS.includes(tool) && (
-        <path
-          ref={freehandPreviewRef}
-          d=""
-          fill="none"
-          stroke={color}
-          strokeWidth={width}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          opacity={tool === 'highlighter' ? HIGHLIGHT_OPACITY : 0.85}
-          className={tool === 'highlighter' ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : undefined}
-          style={{ display: 'none', pointerEvents: 'none' }}
-        />
-      )}
       {tool === 'line' && (
         <line
           ref={linePreviewRef}
@@ -1159,5 +1218,14 @@ export default function AnnotationCanvas({
         />
       )}
     </svg>
+    {/* Live freehand stroke layer — see LAG / BLINK above. Same opacity and
+        blend as a saved stroke of the current tool. */}
+    <canvas
+      ref={inkCanvasRef}
+      aria-hidden
+      className={`absolute inset-0 h-full w-full ${tool === 'highlighter' ? (pageIsDark ? 'mix-blend-screen' : 'mix-blend-multiply') : ''}`}
+      style={{ pointerEvents: 'none', willChange: 'transform', opacity: tool === 'highlighter' ? HIGHLIGHT_OPACITY : 1 }}
+    />
+    </>
   )
 }

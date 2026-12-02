@@ -168,6 +168,20 @@ export default function NotebookPageView({
     return () => document.removeEventListener('mousedown', onClick)
   }, [settingsOpen])
 
+  // iPad Safari: a pinch or double-tap outside the paper zoomed the whole
+  // page, leaving the toolbar shifted/cut off. Safari-only gesture events
+  // are cancelled while a notebook is open (touch-action on the root below
+  // covers double-tap zoom).
+  useEffect(() => {
+    const prevent = (e: Event) => e.preventDefault()
+    document.addEventListener('gesturestart', prevent)
+    document.addEventListener('gesturechange', prevent)
+    return () => {
+      document.removeEventListener('gesturestart', prevent)
+      document.removeEventListener('gesturechange', prevent)
+    }
+  }, [])
+
   useEffect(() => {
     const handler = () => setFullscreen(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', handler)
@@ -187,7 +201,11 @@ export default function NotebookPageView({
   const textAnnotations = useMemo(() => annotations.filter((a) => a.type === 'text'), [annotations])
   const imageAnnotations = useMemo(() => annotations.filter((a) => a.type === 'image'), [annotations])
 
-  const paperWidth = Math.min(containerWidth || 600, MAX_PAPER_WIDTH)
+  // The scroll area around the paper has 16px padding on each side (px-4).
+  // The paper used to take the FULL container width on top of that padding,
+  // so it overflowed sideways by 32px: a palm could pan it left/right while
+  // writing (the page "jumped") and the left edge was clipped.
+  const paperWidth = Math.min(Math.max((containerWidth || 632) - 32, 200), MAX_PAPER_WIDTH)
   const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
 
   // Same "currently-active drawing color/width" convention as PdfViewer —
@@ -208,6 +226,7 @@ export default function NotebookPageView({
       className={`h-full w-full flex flex-col bg-white dark:bg-[#0c0d12] overflow-hidden ${
         fullscreen ? 'fixed inset-0 z-[70]' : ''
       }`}
+      style={{ touchAction: 'pan-x pan-y' }}
     >
       <div className="flex items-center justify-between gap-2 border-b border-black/[0.09] dark:border-white/10 px-3 py-2 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 text-sm text-ink/70 dark:text-white/70">
@@ -392,7 +411,7 @@ export default function NotebookPageView({
 
       {/* Fills whatever height is left below the toolbars — see the same
           change (and its rationale) in PdfViewer.tsx. */}
-      <div className="flex-1 min-h-0 overflow-auto flex justify-center py-6 px-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain flex justify-center py-6 px-4">
         <div
           ref={paperWrapRef}
           className="relative shrink-0 shadow-soft"
