@@ -178,7 +178,7 @@ export default function WorkspaceNotebookPageRoute() {
           stillPresent = false
           return prev
         }
-        return prev.map((a) => (a.id === tempId ? json.annotation : a))
+        return prev.map((a) => (a.id === tempId ? { ...json.annotation, client_key: tempId } : a))
       })
       setUndoStack((prev) => prev.map((id) => (id === tempId ? json.annotation.id : id)))
       if (!stillPresent) {
@@ -267,7 +267,7 @@ export default function WorkspaceNotebookPageRoute() {
           stillPresent = false
           return prev
         }
-        return prev.map((a) => (a.id === tempId ? json.annotation : a))
+        return prev.map((a) => (a.id === tempId ? { ...json.annotation, client_key: tempId } : a))
       })
       setUndoStack((prev) => prev.map((id) => (id === tempId ? json.annotation.id : id)))
       if (!stillPresent) {

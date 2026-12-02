@@ -189,6 +189,10 @@ export type WorkspaceAnnotation = {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  /** Client-only: the temp id an optimistic annotation was created with,
+   *  kept after the server row replaces it so the UI keeps the same React
+   *  key (no remount mid-gesture). Never sent to the server. */
+  client_key?: string
 }
 
 // Single source of truth for the reader's active tool, shared by the
