@@ -11,6 +11,7 @@ import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import type { WorkspaceAnnotation, WorkspaceDocument } from '@/lib/workspace/types'
 import type { CreatableAnnotation } from '@/components/workspace/pdf/PdfViewer'
+import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 
 // react-pdf touches `window`/canvas at import time, so it can't run during
 // SSR — loaded client-only, same pattern as any browser-only visualization
@@ -36,7 +37,11 @@ export default function WorkspaceDocumentPage() {
   const [fileUrl, setFileUrl] = useState<string | null>(null)
   const [annotations, setAnnotations] = useState<WorkspaceAnnotation[]>([])
   const [bookmarks, setBookmarks] = useState<{ id: string; page_number: number }[]>([])
-  const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const [userId, setUserId] = useState<string | null>(null)
+  // Every change goes through the on-device save queue (see the notebook
+  // page): shown at once with its final id, never lost offline.
+  const saveQueue = useAnnotationSaveQueue(userId)
+  const savingStatus = saveQueue.savingStatus
 
   // Ask PHYGO is now the global floating panel (GlobalAskLauncher) — this
   // just tells it what's currently open, so a question asked while reading
@@ -50,7 +55,6 @@ export default function WorkspaceDocumentPage() {
   const [undoStack, setUndoStack] = useState<string[]>([])
   const [redoStack, setRedoStack] = useState<WorkspaceAnnotation[]>([])
 
-  const savedTimeout = useRef<ReturnType<typeof setTimeout>>()
   const pageChangeTimeout = useRef<ReturnType<typeof setTimeout>>()
 
   // RACE-CONDITION FIX ("i libri mi dà errore... Cannot read properties of
@@ -93,6 +97,7 @@ export default function WorkspaceDocumentPage() {
         router.push('/login')
         return
       }
+      setUserId(user.id)
 
       const [docRes, urlRes] = await Promise.all([
         fetch(`/api/workspace/documents/${params.id}`),
@@ -122,11 +127,12 @@ export default function WorkspaceDocumentPage() {
           .eq('document_id', params.id),
       ])
       const annJson = await annRes.json()
+      const pending = await pendingAnnotationChanges(user.id)
       if (isStale()) return
 
       setDocument(docJson.document)
       setFileUrl(urlJson.url)
-      setAnnotations(annRes.ok ? annJson.annotations : [])
+      setAnnotations(applyPending(annRes.ok ? annJson.annotations : [], pending, { type: 'document', id: String(params.id) }))
       setBookmarks(bmRes.data || [])
       setLoading(false)
 
@@ -145,7 +151,6 @@ export default function WorkspaceDocumentPage() {
     load(() => stale)
     return () => {
       stale = true
-      clearTimeout(savedTimeout.current)
       clearTimeout(pageChangeTimeout.current)
     }
   }, [load])
@@ -153,121 +158,52 @@ export default function WorkspaceDocumentPage() {
   const handlePageChange = (page: number, numPages: number) => {
     clearTimeout(pageChangeTimeout.current)
     pageChangeTimeout.current = setTimeout(() => {
-      setSavingStatus('saving')
+      // Reading position only: no "Saving…" badge, which is for your annotations.
       const patch: Record<string, unknown> = { last_page: page }
       if (document && !document.page_count) patch.page_count = numPages
       fetch(`/api/workspace/documents/${params.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
-      }).then(() => {
-        setSavingStatus('saved')
-        clearTimeout(savedTimeout.current)
-        savedTimeout.current = setTimeout(() => setSavingStatus('idle'), 1500)
       })
     }, 600)
   }
 
-  // Generic create path for every annotation type — highlight (text
-  // selection), pen stroke, straight line, rectangle, ellipse. Each one is
-  // still its own row in workspace_annotations (type 'highlight'|'stroke'|
-  // 'shape'), never a modification of the original PDF.
-  //
-  // OPTIMISTIC CREATE FIX ("draws it, then reloads it"): this used to wait
-  // for the full POST round-trip (300-500ms, per real logs) before calling
-  // setAnnotations — so AnnotationCanvas's live DOM-only preview (see its
-  // own SPEED/FLUIDITY PASS notes) would disappear the instant the pointer
-  // lifted, then the actual stroke wouldn't reappear until the network
-  // request resolved: a visible gap that read as "draw, then reload".
-  // handleDeleteAnnotation/handleUpdateAnnotation below were already
-  // optimistic; this brings create (and redo, right below) in line with
-  // them. A temp id renders immediately and is swapped for the server's
-  // real id once the request settles — or rolled back on failure. If the
-  // user undoes/deletes the stroke again before the server even confirmed
-  // it, the now-late server row is deleted right after it lands, so nothing
-  // reappears on the next reload.
+  // Annotations get their final id on the device (a UUID), so they show at
+  // once and never need swapping for a server id; the save queue sends them.
   const handleCreateAnnotation = async (pageNumber: number, annotation: CreatableAnnotation) => {
-    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    const optimistic: WorkspaceAnnotation = {
-      id: tempId,
+    const id = newAnnotationId()
+    const now = new Date().toISOString()
+    const row: WorkspaceAnnotation = {
+      id,
       owner_id: '',
       target_type: 'document',
       target_id: String(params.id),
       page_number: pageNumber,
       type: annotation.type,
       data: annotation.data,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
       deleted_at: null,
     }
-    setAnnotations((prev) => [...prev, optimistic])
-    setUndoStack((prev) => [...prev, tempId])
+    setAnnotations((prev) => [...prev, row])
+    setUndoStack((prev) => [...prev, id])
     setRedoStack([]) // a fresh action invalidates whatever could have been redone
-    setSavingStatus('saving')
-
-    const res = await fetch('/api/workspace/annotations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        target_type: 'document',
-        target_id: params.id,
-        page_number: pageNumber,
-        type: annotation.type,
-        data: annotation.data,
-      }),
-    })
-    const json = await res.json()
-    if (res.ok) {
-      let stillPresent = true
-      setAnnotations((prev) => {
-        if (!prev.some((a) => a.id === tempId)) {
-          stillPresent = false
-          return prev
-        }
-        return prev.map((a) => (a.id === tempId ? json.annotation : a))
-      })
-      setUndoStack((prev) => prev.map((id) => (id === tempId ? json.annotation.id : id)))
-      if (!stillPresent) {
-        fetch(`/api/workspace/annotations/${json.annotation.id}`, { method: 'DELETE' })
-      } else {
-        setSavingStatus('saved')
-        clearTimeout(savedTimeout.current)
-        savedTimeout.current = setTimeout(() => setSavingStatus('idle'), 1200)
-      }
-    } else {
-      setAnnotations((prev) => prev.filter((a) => a.id !== tempId))
-      setUndoStack((prev) => prev.filter((id) => id !== tempId))
-      setSavingStatus('idle')
-    }
+    saveQueue.create({ id, target_type: 'document', target_id: String(params.id), page_number: pageNumber, type: annotation.type, data: annotation.data })
   }
 
   // Partial-data update path — used by the Text tool for editing a note's
-  // body and for dragging a note to a new position. Same generic PATCH
-  // route as everything else in workspace_annotations; merges into the
-  // existing `data` object client-side for an instant optimistic update.
+  // body and for dragging a note to a new position. Merges into the
+  // existing `data` object for an instant optimistic update.
   const handleUpdateAnnotation = async (id: string, data: Record<string, unknown>) => {
+    const merged = { ...(annotations.find((a) => a.id === id)?.data || {}), ...data }
     setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, data: { ...a.data, ...data } } : a)))
-    setSavingStatus('saving')
-    const res = await fetch(`/api/workspace/annotations/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: { ...(annotations.find((a) => a.id === id)?.data || {}), ...data } }),
-    })
-    if (res.ok) {
-      setSavingStatus('saved')
-      clearTimeout(savedTimeout.current)
-      savedTimeout.current = setTimeout(() => setSavingStatus('idle'), 1200)
-    } else {
-      setSavingStatus('idle')
-    }
+    saveQueue.update(id, merged)
   }
 
   const handleDeleteAnnotation = async (id: string) => {
     setAnnotations((prev) => prev.filter((a) => a.id !== id))
-    // A temp-* annotation isn't on the server yet: the create handler deletes
-    // the real row as soon as it lands and sees the temp one gone.
-    if (id.startsWith('temp-')) return
-    await fetch(`/api/workspace/annotations/${id}`, { method: 'DELETE' })
+    saveQueue.remove(id)
   }
 
   const handleUndo = async () => {
@@ -277,63 +213,19 @@ export default function WorkspaceDocumentPage() {
     setUndoStack((prev) => prev.slice(0, -1))
     setAnnotations((prev) => prev.filter((a) => a.id !== id))
     if (removed) setRedoStack((prev) => [...prev, removed])
-    if (id.startsWith('temp-')) return
-    await fetch(`/api/workspace/annotations/${id}`, { method: 'DELETE' })
+    saveQueue.remove(id)
   }
 
   const handleRedo = async () => {
     if (redoStack.length === 0) return
     const annotation = redoStack[redoStack.length - 1]
     setRedoStack((prev) => prev.slice(0, -1))
-
-    // Same optimistic treatment as handleCreateAnnotation above — see its
-    // comment for why.
-    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    const optimistic: WorkspaceAnnotation = {
-      ...annotation,
-      id: tempId,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      deleted_at: null,
-    }
-    setAnnotations((prev) => [...prev, optimistic])
-    setUndoStack((prev) => [...prev, tempId])
-    setSavingStatus('saving')
-
-    const res = await fetch('/api/workspace/annotations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        target_type: 'document',
-        target_id: params.id,
-        page_number: annotation.page_number,
-        type: annotation.type,
-        data: annotation.data,
-      }),
-    })
-    const json = await res.json()
-    if (res.ok) {
-      let stillPresent = true
-      setAnnotations((prev) => {
-        if (!prev.some((a) => a.id === tempId)) {
-          stillPresent = false
-          return prev
-        }
-        return prev.map((a) => (a.id === tempId ? json.annotation : a))
-      })
-      setUndoStack((prev) => prev.map((id) => (id === tempId ? json.annotation.id : id)))
-      if (!stillPresent) {
-        fetch(`/api/workspace/annotations/${json.annotation.id}`, { method: 'DELETE' })
-      } else {
-        setSavingStatus('saved')
-        clearTimeout(savedTimeout.current)
-        savedTimeout.current = setTimeout(() => setSavingStatus('idle'), 1200)
-      }
-    } else {
-      setAnnotations((prev) => prev.filter((a) => a.id !== tempId))
-      setUndoStack((prev) => prev.filter((id) => id !== tempId))
-      setSavingStatus('idle')
-    }
+    // A new id: the undone row is soft-deleted on the server and its id stays taken.
+    const id = newAnnotationId()
+    const now = new Date().toISOString()
+    setAnnotations((prev) => [...prev, { ...annotation, id, created_at: now, updated_at: now, deleted_at: null }])
+    setUndoStack((prev) => [...prev, id])
+    saveQueue.create({ id, target_type: 'document', target_id: String(params.id), page_number: annotation.page_number, type: annotation.type, data: annotation.data })
   }
 
   const handleToggleBookmark = async (pageNumber: number) => {
