@@ -11,7 +11,7 @@
 // list stops scrolling (touchmove is cancelled) and the page follows the
 // finger. With a mouse, pressing and moving a few pixels is enough.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import {
@@ -26,8 +26,11 @@ import {
 type Ink = { type: 'stroke' | 'shape'; data: StrokeData | ShapeAnnotationData }
 
 const THUMB_W = 132
-const HOLD_MS = 350 // press and hold this long to lift a page (touch)
+const HOLD_MS = 250 // press and hold this long to lift a page (touch)
 const MOVE_SLOP = 8 // px a finger may wander during the hold
+const EDGE = 64 // px from the list's top or bottom where it scrolls by itself
+const MAX_SCROLL = 16 // px per frame at the very edge
+const GLIDE = 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
 const PAPER_REF_W = 800 // ink widths are in on-screen px of a page about this wide
 
 /** Moves `id` to the place of `overId` in `order`. */
@@ -41,7 +44,8 @@ export function movePage(order: string[], id: string, overId: string): string[] 
   return next
 }
 
-function Thumb({ page, ink }: { page: WorkspaceNotebookPage; ink: Ink[] }) {
+// Memoized: the list re-renders while a page is dragged, the drawings do not.
+const Thumb = memo(function Thumb({ page, ink }: { page: WorkspaceNotebookPage; ink: Ink[] }) {
   const content = (page.content || {}) as { format?: NotebookPageFormat; paperColor?: string }
   const ratio = NOTEBOOK_PAGE_FORMATS[content.format || 'a4'].ratio
   const w = THUMB_W
@@ -80,7 +84,7 @@ function Thumb({ page, ink }: { page: WorkspaceNotebookPage; ink: Ink[] }) {
       })}
     </svg>
   )
-}
+})
 
 export default function PageThumbnails({
   notebookId,
@@ -103,7 +107,10 @@ export default function PageThumbnails({
   const ui = useWorkspaceUi()
   const [ink, setInk] = useState<Record<string, Ink[]>>({})
   const [order, setOrder] = useState<string[]>(() => pages.map((p) => p.id))
+  // The lifted page. Its position under the finger is not React state: the
+  // ghost is moved directly (ghostRef) so dragging re-renders nothing.
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; dx: number; dy: number } | null>(null)
+  const ghostRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const orderRef = useRef(order)
   orderRef.current = order
@@ -137,7 +144,21 @@ export default function PageThumbnails({
 
   // --- press, hold, drag ---------------------------------------------------
 
-  type Press = { id: string; x0: number; y0: number; dx: number; dy: number; start: string[]; active: boolean; timer: ReturnType<typeof setTimeout> | null; touchId: number | null }
+  type Press = {
+    id: string
+    x0: number
+    y0: number
+    x: number
+    y: number
+    dx: number
+    dy: number
+    h: number
+    start: string[]
+    active: boolean
+    timer: ReturnType<typeof setTimeout> | null
+    touchId: number | null
+    raf: number
+  }
   const pressRef = useRef<Press | null>(null)
   const onReorderRef = useRef(onReorder)
   onReorderRef.current = onReorder
@@ -149,19 +170,64 @@ export default function PageThumbnails({
     // Which page slot the finger is over, from the layout (offsetTop), not
     // from what is drawn there: pages gliding to their new place are
     // transformed and must not change the answer.
-    const thumbAt = (_x: number, y: number) => {
+    // The slot is decided by the centre of the lifted page against the
+    // middle of each page, so a page swaps once the lifted one covers half
+    // of it, not as soon as the finger touches its edge.
+    const thumbAt = (p: Press) => {
       const r = list.getBoundingClientRect()
-      const yIn = y - r.top + list.scrollTop
+      const centre = p.y - p.dy + p.h / 2 - r.top + list.scrollTop
       const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
-      for (const el of els) if (yIn < el.offsetTop + el.offsetHeight) return el.dataset.thumbId
+      for (const el of els) if (centre < el.offsetTop + el.offsetHeight / 2) return el.dataset.thumbId
       return els[els.length - 1]?.dataset.thumbId
+    }
+
+    // Where every page is drawn now (in list coordinates), gliding ones
+    // included, so a page that changes course mid-glide starts from where
+    // it is seen rather than jumping.
+    const snapshot = () => {
+      const r = list.getBoundingClientRect()
+      const m = new Map<string, number>()
+      list.querySelectorAll<HTMLElement>('[data-thumb-id]').forEach((el) => m.set(el.dataset.thumbId!, el.getBoundingClientRect().top - r.top + list.scrollTop))
+      visualRef.current = m
+    }
+
+    const place = (p: Press) => {
+      const g = ghostRef.current
+      if (g) g.style.transform = `translate3d(${p.x - p.dx}px, ${p.y - p.dy}px, 0)`
+    }
+
+    const reslot = (p: Press) => {
+      const overId = thumbAt(p)
+      if (!overId || overId === p.id) return
+      const next = movePage(orderRef.current, p.id, overId)
+      if (next === orderRef.current) return
+      snapshot()
+      orderRef.current = next
+      setOrder(next)
+    }
+
+    // Near the top or bottom the list scrolls by itself, faster the closer
+    // the finger is to the edge, even while the finger stays still.
+    const tick = () => {
+      const p = pressRef.current
+      if (!p?.active) return
+      const r = list.getBoundingClientRect()
+      let v = 0
+      if (p.y < r.top + EDGE) v = -MAX_SCROLL * Math.min(1, (r.top + EDGE - p.y) / EDGE)
+      else if (p.y > r.bottom - EDGE) v = MAX_SCROLL * Math.min(1, (p.y - (r.bottom - EDGE)) / EDGE)
+      if (v) {
+        const before = list.scrollTop
+        list.scrollTop += v
+        if (list.scrollTop !== before) reslot(p)
+      }
+      p.raf = requestAnimationFrame(tick)
     }
 
     const begin = (target: EventTarget | null, x: number, y: number, touchId: number | null) => {
       const el = (target as HTMLElement | null)?.closest?.('[data-thumb-id]') as HTMLElement | null
       if (!el || pressRef.current) return
       const r = el.getBoundingClientRect()
-      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, dx: x - r.left, dy: y - r.top, start: orderRef.current, active: false, timer: null, touchId }
+      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0 }
       pressRef.current = p
       if (touchId !== null) p.timer = setTimeout(() => activate(x, y), HOLD_MS)
     }
@@ -169,7 +235,10 @@ export default function PageThumbnails({
       const p = pressRef.current
       if (!p || p.active) return
       p.active = true
+      p.x = x
+      p.y = y
       setDrag({ id: p.id, x, y, dx: p.dx, dy: p.dy })
+      p.raf = requestAnimationFrame(tick)
     }
     const move = (x: number, y: number, e: Event) => {
       const p = pressRef.current
@@ -184,32 +253,45 @@ export default function PageThumbnails({
         activate(x, y) // mouse: pressing and moving starts the drag
       }
       if (e.cancelable) e.preventDefault()
-      setDrag((d) => (d ? { ...d, x, y } : d))
-      const r = list.getBoundingClientRect()
-      if (y < r.top + 48) list.scrollTop -= 12
-      else if (y > r.bottom - 48) list.scrollTop += 12
-      const overId = thumbAt(x, y)
-      if (overId && overId !== p.id) setOrder((prev) => movePage(prev, p.id, overId))
+      p.x = x
+      p.y = y
+      place(p)
+      reslot(p)
     }
     const end = (commit: boolean) => {
       const p = pressRef.current
       if (!p) return
       if (p.timer) clearTimeout(p.timer)
+      cancelAnimationFrame(p.raf)
       pressRef.current = null
       if (!p.active) return
-      setDrag(null)
       suppressClickRef.current = true // the lift is not a tap on the page
       setTimeout(() => (suppressClickRef.current = false), 400)
       if (!commit) {
+        snapshot()
+        orderRef.current = p.start
         setOrder(p.start)
-        return
+      } else {
+        const now = orderRef.current
+        if (now.join(',') !== p.start.join(',')) onReorderRef.current(now)
       }
-      const now = orderRef.current
-      if (now.join(',') !== p.start.join(',')) onReorderRef.current(now)
+      // The ghost settles into the page's slot, then the page shows again.
+      const g = ghostRef.current
+      const slot = list.querySelector<HTMLElement>(`[data-thumb-id="${p.id}"]`)
+      if (!g || !slot) return setDrag(null)
+      requestAnimationFrame(() => {
+        const r = slot.getBoundingClientRect()
+        g.style.transition = 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)'
+        g.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`
+        const inner = g.firstElementChild as HTMLElement | null
+        if (inner) inner.style.transform = 'none'
+        setTimeout(() => setDrag((d) => (d?.id === p.id ? null : d)), 180)
+      })
     }
     const cancel = () => {
       const p = pressRef.current
       if (p?.timer) clearTimeout(p.timer)
+      if (p) cancelAnimationFrame(p.raf)
       if (p && !p.active) pressRef.current = null
       else end(false)
     }
@@ -270,33 +352,46 @@ export default function PageThumbnails({
 
   // The other pages glide to their new place as the lifted one passes them
   // (FLIP: measure, jump back, animate to zero).
-  const topsRef = useRef<Map<string, number>>(new Map())
+  // The lift: the ghost appears at the page's size and grows a little.
+  useLayoutEffect(() => {
+    const card = ghostRef.current?.firstElementChild as HTMLElement | null
+    if (!card) return
+    const raf = requestAnimationFrame(() => (card.style.transform = 'scale(1.06) rotate(-1.5deg)'))
+    return () => cancelAnimationFrame(raf)
+  }, [drag?.id])
+
+  const visualRef = useRef<Map<string, number> | null>(null)
   useLayoutEffect(() => {
     const list = listRef.current
-    if (!list) return
+    const before = visualRef.current
+    visualRef.current = null
+    if (!list || !before) return
     const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
-    const before = topsRef.current
-    const now = new Map<string, number>()
+    const moved: HTMLElement[] = []
     for (const el of els) {
-      const id = el.dataset.thumbId!
-      const top = el.offsetTop
-      now.set(id, top)
-      const prev = before.get(id)
-      if (prev === undefined || prev === top || !drag) continue
+      const prev = before.get(el.dataset.thumbId!)
+      const delta = prev === undefined ? 0 : prev - el.offsetTop
+      if (Math.abs(delta) < 0.5) continue
       el.style.transition = 'none'
-      el.style.transform = `translateY(${prev - top}px)`
-      requestAnimationFrame(() => {
-        el.style.transition = 'transform 180ms ease-out'
-        el.style.transform = ''
-      })
+      el.style.transform = `translate3d(0, ${delta}px, 0)`
+      moved.push(el)
     }
-    topsRef.current = now
-  }, [order, drag])
+    if (!moved.length) return
+    void list.offsetHeight // apply the jump back before the glide starts
+    for (const el of moved) {
+      el.style.transition = GLIDE
+      el.style.transform = ''
+    }
+  }, [order])
 
   const byId = new Map(pages.map((p) => [p.id, p]))
-  const currentInk: Ink[] = currentAnnotations
-    .filter((a) => a.type === 'stroke' || a.type === 'shape')
-    .map((a) => ({ type: a.type as Ink['type'], data: a.data as Ink['data'] }))
+  const currentInk: Ink[] = useMemo(
+    () =>
+      currentAnnotations
+        .filter((a) => a.type === 'stroke' || a.type === 'shape')
+        .map((a) => ({ type: a.type as Ink['type'], data: a.data as Ink['data'] })),
+    [currentAnnotations]
+  )
   const inkOf = (id: string) => (id === currentPageId ? currentInk : ink[id] || [])
   const dragPage = drag ? byId.get(drag.id) : null
 
@@ -328,7 +423,7 @@ export default function PageThumbnails({
           const lifted = drag?.id === id
           const label = ui.notebook.pageN.replace('{n}', String(i + 1))
           return (
-            <div key={id} data-thumb-id={id} title={ui.notebook.reorderPage}>
+            <div key={id} data-thumb-id={id} title={ui.notebook.reorderPage} style={{ willChange: drag ? 'transform' : undefined }}>
               <button
                 onClick={() => {
                   if (!suppressClickRef.current) onSelect(id)
@@ -338,7 +433,7 @@ export default function PageThumbnails({
                 draggable={false}
                 className={`block rounded-lg p-1 transition-[box-shadow,opacity] ${
                   lifted
-                    ? 'opacity-30 ring-2 ring-[#7C83FF]/40'
+                    ? 'opacity-0' // its slot stays open while it is lifted
                     : current
                     ? 'ring-2 ring-[#7C83FF]'
                     : 'ring-1 ring-black/10 dark:ring-white/10 hover:ring-[#7C83FF]/50'
@@ -352,14 +447,22 @@ export default function PageThumbnails({
         })}
       </div>
       {drag && dragPage && (
-        // The lifted page, under the finger.
+        // The lifted page, under the finger: the outer box follows the
+        // finger, the inner one grows a little as it lifts.
         <div
+          ref={ghostRef}
           aria-hidden
           data-thumb-ghost
-          className="pointer-events-none fixed z-[90] rounded-lg bg-white dark:bg-[#171821] p-1 shadow-2xl ring-2 ring-[#7C83FF]"
-          style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, transform: 'scale(1.06) rotate(-1.5deg)', transformOrigin: `${drag.dx}px ${drag.dy}px` }}
+          className="pointer-events-none fixed left-0 top-0 z-[90]"
+          style={{ transform: `translate3d(${drag.x - drag.dx}px, ${drag.y - drag.dy}px, 0)`, willChange: 'transform' }}
         >
-          <Thumb page={dragPage} ink={inkOf(dragPage.id)} />
+          <div
+            data-thumb-ghost-card
+            className="rounded-lg bg-white dark:bg-[#171821] p-1 shadow-2xl ring-2 ring-[#7C83FF]"
+            style={{ transformOrigin: `${drag.dx}px ${drag.dy}px`, transition: 'transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1)' }}
+          >
+            <Thumb page={dragPage} ink={inkOf(dragPage.id)} />
+          </div>
         </div>
       )}
     </div>
