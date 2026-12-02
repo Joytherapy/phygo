@@ -1,5 +1,6 @@
 'use client'
 
+import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
@@ -120,6 +121,12 @@ export default function PdfViewer({
   const [eraserSize, setEraserSize] = useState(26)
 
   const containerRef = useRef<HTMLDivElement>(null)
+  // Two-finger tap = undo, three-finger tap = redo (GoodNotes gestures).
+  const pageScrollRef = useRef<HTMLDivElement>(null)
+  useMultiFingerTap(pageScrollRef, (n) => {
+    if (n === 2 && canUndo) onUndo()
+    else if (n === 3 && canRedo) onRedo()
+  })
   const pageWrapRef = useRef<HTMLDivElement>(null)
   const pageContainerWidth = useRef<number>(0)
 
@@ -423,7 +430,7 @@ export default function PdfViewer({
               </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-auto flex justify-center py-6 px-4">
+            <div ref={pageScrollRef} className="flex-1 min-h-0 overflow-auto flex justify-center py-6 px-4">
               {/* self-start: the scroll container above is a flex row (`flex
                   justify-center`), and a flex item with no explicit height
                   defaults to align-items:stretch on the cross axis — it gets
