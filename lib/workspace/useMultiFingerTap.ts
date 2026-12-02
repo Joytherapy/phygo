@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { penIsBusy } from './inkGestures'
 
-const MAX_MS = 300
-const MAX_MOVE_PX = 12
+const MAX_MS = 450 // first finger down -> last finger up
+const MAX_LAND_GAP_MS = 250 // all fingers must land within this of the first
+const MAX_MOVE_PX = 20
 
 /**
  * Two- or three-finger tap (GoodNotes: two = undo, three = redo) on `ref`'s
- * element: the fingers land, barely move and all lift within 300 ms. Never fires for the Pencil, or
+ * element: the fingers land within 250 ms of each other, barely move and all
+ * lift within 450 ms. iPad often reports both fingers in ONE touchstart, so a
+ * gesture can start with any number of fingers. Never fires for the Pencil, or
  * while the Pencil is writing or was just near the screen (a palm plus a
  * finger is not an undo).
  */
@@ -31,10 +34,15 @@ export function useMultiFingerTap(ref: React.RefObject<HTMLElement>, onTap: (fin
         g = null
         return
       }
-      if (touches.length === 1 && !g) {
-        g = { t0: e.timeStamp, start: new Map(), moved: false, maxTouches: 1 }
+      // All fingers on screen are new: a fresh gesture (also drops a stale one
+      // whose touchend never reached us).
+      if (!g || e.touches.length === e.changedTouches.length) {
+        g = { t0: e.timeStamp, start: new Map(), moved: false, maxTouches: 0 }
+      } else if (e.timeStamp - g.t0 > MAX_LAND_GAP_MS) {
+        // a finger landing late (e.g. a resting finger, then a tap) is not
+        // part of a quick multi-finger tap
+        g.moved = true
       }
-      if (!g) return
       for (const t of Array.from(e.changedTouches)) g.start.set(t.identifier, { x: t.clientX, y: t.clientY })
       g.maxTouches = Math.max(g.maxTouches, touches.length)
     }
