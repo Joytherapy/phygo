@@ -109,3 +109,42 @@ test('a stroke written offline survives a reload and is saved once the connectio
     await ctx.close();
   }
 });
+
+test('a stroke erased right after it is drawn stays deleted on the server', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    const svg = page.locator('svg[preserveAspectRatio="none"]').first();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    const before = await strokes(page);
+    const rowsBefore = rows().length;
+    const box = await svg.boundingBox();
+
+    // Draw a short horizontal line, then erase across it at once (well within a second).
+    await page.mouse.move(box.x + 200, box.y + 400);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 420, box.y + 400, { steps: 10 });
+    await page.mouse.up();
+    await until(async () => (await strokes(page)) === before + 1, 'stroke drawn');
+    await page.getByRole('button', { name: 'Gomma', exact: true }).click();
+    await page.mouse.move(box.x + 180, box.y + 400);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 440, box.y + 400, { steps: 20 });
+    await page.mouse.up();
+
+    await until(async () => (await strokes(page)) === before, 'stroke gone from the page');
+    await page.waitForTimeout(1500);
+    assert.equal(rows().length, rowsBefore, 'no new live stroke row left on the server');
+
+    await page.reload();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(800);
+    assert.equal(await strokes(page), before, 'still gone after reload');
+  } finally {
+    await ctx.close();
+  }
+});
