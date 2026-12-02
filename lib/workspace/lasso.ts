@@ -2,7 +2,7 @@
 // encloses, the box around them, and their data moved by an offset.
 // Coordinates are normalized page units (0..1), as stored.
 
-import type { ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from './types'
+import type { ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from './types'
 
 export type Point = { x: number; y: number }
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number }
@@ -62,12 +62,32 @@ export function polygonArea(poly: Point[]): number {
 // come along; a neighbouring line the loop only grazes is left alone.
 const SELECT_SHARE = 1 / 3
 
-/** Ids of the strokes and shapes the loop encloses (see SELECT_SHARE). */
-export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): string[] {
+/** A 3x3 grid of points over a box, for boxes (text notes, images). */
+function boxPoints(b: Bounds): Point[] {
+  const pts: Point[] = []
+  for (let i = 0; i <= 2; i++) for (let j = 0; j <= 2; j++) pts.push({ x: b.minX + ((b.maxX - b.minX) * i) / 2, y: b.minY + ((b.maxY - b.minY) * j) / 2 })
+  return pts
+}
+
+/** Where boxes (text notes, images) sit on the page, measured on screen. */
+export type BoxBounds = Map<string, Bounds>
+
+function pointsOf(a: WorkspaceAnnotation, boxes?: BoxBounds): Point[] {
+  const b = boxes?.get(a.id)
+  if (b) return boxPoints(b)
+  return inkPoints(a)
+}
+
+/**
+ * Ids of the strokes, shapes, text notes and images the loop encloses (see
+ * SELECT_SHARE). Text notes and images are taken from `boxes` (their size is
+ * only known on screen); one missing from it is skipped.
+ */
+export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[], boxes?: BoxBounds): string[] {
   if (loop.length < 3) return []
   const out: string[] = []
   for (const a of annotations) {
-    const pts = inkPoints(a)
+    const pts = pointsOf(a, boxes)
     if (!pts.length) continue
     let inside = 0
     for (const p of pts) if (pointInPolygon(p, loop)) inside++
@@ -76,12 +96,12 @@ export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): 
   return out
 }
 
-export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[]): Bounds | null {
+export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[], boxes?: BoxBounds): Bounds | null {
   const set = new Set(ids)
   let b: Bounds | null = null
   for (const a of annotations) {
     if (!set.has(a.id)) continue
-    for (const p of inkPoints(a)) {
+    for (const p of pointsOf(a, boxes)) {
       if (!b) b = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }
       else {
         if (p.x < b.minX) b.minX = p.x
@@ -96,8 +116,14 @@ export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[
 
 const r5 = (n: number) => Math.round(n * 1e5) / 1e5
 
+export type MovableData = StrokeData | ShapeAnnotationData | TextAnnotationData | ImageAnnotationData
+
 /** The annotation's data moved by (dx, dy); everything else unchanged. */
-export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: number): StrokeData | ShapeAnnotationData {
+export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: number): MovableData {
+  if (a.type === 'text' || a.type === 'image') {
+    const d = a.data as TextAnnotationData | ImageAnnotationData
+    return { ...d, x: r5(d.x + dx), y: r5(d.y + dy) }
+  }
   if (a.type === 'shape') {
     const d = a.data as ShapeAnnotationData
     return { ...d, x1: r5(d.x1 + dx), y1: r5(d.y1 + dy), x2: r5(d.x2 + dx), y2: r5(d.y2 + dy) }

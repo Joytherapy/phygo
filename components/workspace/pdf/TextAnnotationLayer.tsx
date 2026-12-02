@@ -302,6 +302,7 @@ export default function TextAnnotationLayer({
           <div
             key={a.id}
             data-testid="text-note"
+            data-text-id={a.id}
             data-selected={selected ? 'true' : undefined}
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => handleBoxPointerDown(e, a)}

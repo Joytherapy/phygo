@@ -226,6 +226,7 @@ export default function NotebookPageView({
   const inkAnnotations = useMemo(() => annotations.filter((a) => a.type === 'stroke' || a.type === 'shape'), [annotations])
   const textAnnotations = useMemo(() => annotations.filter((a) => a.type === 'text'), [annotations])
   const imageAnnotations = useMemo(() => annotations.filter((a) => a.type === 'image'), [annotations])
+  const boxAnnotations = useMemo(() => [...textAnnotations, ...imageAnnotations], [textAnnotations, imageAnnotations])
 
   // The scroll area around the paper has 16px padding on each side (px-4).
   // The paper used to take the FULL container width on top of that padding,
@@ -581,6 +582,7 @@ export default function NotebookPageView({
             onDelete={onDeleteAnnotation}
             onReplace={onReplaceAnnotations}
             onMove={onMoveAnnotations}
+            boxes={boxAnnotations}
             pageIsDark={paperIsDark}
             eraserSize={eraserSize}
           />
