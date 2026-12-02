@@ -342,7 +342,10 @@ export default function PdfViewer({
             onMarkerWidthChange={setMarkerWidth}
             eraserSize={eraserSize}
             onEraserSizeChange={setEraserSize}
-            onInsertImage={(data) => onCreateAnnotation(pageNumber, { type: 'image', data })}
+            onInsertImage={(data) => {
+              onCreateAnnotation(pageNumber, { type: 'image', data })
+              setTool('select') // tap the new image to move, resize, rotate or crop it
+            }}
             canUndo={canUndo}
             canRedo={canRedo}
             onUndo={onUndo}
@@ -496,6 +499,19 @@ export default function PdfViewer({
                   ))
                 })}
 
+                {/* Inserted/photographed images — see InsertImageButton.tsx
+                    (in the toolbar above) for how they get created. Under
+                    the ink canvas so the Pencil writes on top of a photo;
+                    with the Select tool the canvas lets pointer events
+                    through, so the image is still reachable to move,
+                    resize, rotate, crop or delete. */}
+                <ImageAnnotationLayer
+                  annotations={pageImages}
+                  tool={tool}
+                  onUpdate={onUpdateAnnotation}
+                  onDelete={onDeleteAnnotation}
+                />
+
                 {/* Pen strokes, highlighter marker strokes, lines,
                     rectangles, circles — its own overlay so it can own
                     pointer events independently of the highlight layer
@@ -527,21 +543,9 @@ export default function PdfViewer({
                   onDelete={onDeleteAnnotation}
                 />
 
-                {/* Inserted/photographed images — see InsertImageButton.tsx
-                    (in the toolbar above) for how they get created. Topmost
-                    layer so a photo is always reachable to drag/resize/
-                    delete with the Select tool, above ink and text notes. */}
-                <ImageAnnotationLayer
-                  annotations={pageImages}
-                  tool={tool}
-                  onUpdate={onUpdateAnnotation}
-                  onDelete={onDeleteAnnotation}
-                />
-
                 {/* PHYGO Knowledge Cards pinned via the Smart Study Panel's
-                    "Add to Document" — topmost of all content layers, same
-                    reasoning as ImageAnnotationLayer above it in z-order:
-                    always reachable with the Select tool. */}
+                    "Add to Document" — topmost of all content layers, always
+                    reachable with the Select tool. */}
                 <KnowledgeCardAnnotationLayer
                   annotations={pageKnowledgeCards}
                   tool={tool}

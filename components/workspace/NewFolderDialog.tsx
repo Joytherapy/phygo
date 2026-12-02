@@ -1,5 +1,6 @@
 'use client'
 
+import { useVisualViewportHeight } from '@/lib/useVisualViewportHeight'
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { X, Loader2, FolderPlus } from 'lucide-react'
@@ -17,6 +18,7 @@ export default function NewFolderDialog({
   parentId: string | null
   onCreated: (folder: WorkspaceFolder) => void
 }) {
+  const viewport = useVisualViewportHeight(open)
   const ui = useWorkspaceUi()
   const [name, setName] = useState('')
   const [color, setColor] = useState<string | null>(null)
@@ -58,7 +60,11 @@ export default function NewFolderDialog({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm px-4"
+          className="fixed inset-x-0 top-0 z-[60] flex flex-col items-center overflow-y-auto overscroll-contain bg-black/40 backdrop-blur-sm px-4 py-4"
+          // The iPad keyboard shrinks only the visual viewport: fit the
+          // overlay to it so the dialog is centred in the visible part and
+          // can scroll there, instead of sitting under the keyboard.
+          style={{ height: viewport?.height ?? '100%', top: viewport?.top ?? 0 }}
           onClick={onClose}
         >
           <motion.div
@@ -67,7 +73,7 @@ export default function NewFolderDialog({
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl p-6"
+            className="my-auto shrink-0 w-full max-w-sm rounded-[24px] border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#12131a] shadow-2xl p-6"
           >
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2.5">

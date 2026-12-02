@@ -11,7 +11,8 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import {
   ChevronLeft,
   ChevronRight,
@@ -59,6 +60,8 @@ export type NotebookCreatableAnnotation =
 // column, so the old cap was leaving real screen space unused; the page
 // area scrolls vertically as needed on shorter screens, same as before.
 const MAX_PAPER_WIDTH = 1000
+const MIN_ZOOM = 1
+const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
 
@@ -127,9 +130,13 @@ export default function NotebookPageView({
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const zoomBoxRef = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(1)
+  const zoomRef = useRef(1)
   const [containerWidth, setContainerWidth] = useState(0)
 
-  const [tool, setTool] = useState<AnnotationTool>('select')
+  const [tool, setTool] = useState<AnnotationTool>('pen') // a notebook opens ready to write, like GoodNotes
   // Ink defaults follow the current paper's darkness — a dark default ink
   // on dark paper is the same invisible-stroke bug PEN_COLORS' white-page
   // fix addressed, just mirrored. Re-picked only when the paper's darkness
@@ -168,6 +175,20 @@ export default function NotebookPageView({
     return () => document.removeEventListener('mousedown', onClick)
   }, [settingsOpen])
 
+  // iPad Safari: a pinch or double-tap outside the paper zoomed the whole
+  // page, leaving the toolbar shifted/cut off. Safari-only gesture events
+  // are cancelled while a notebook is open (touch-action on the root below
+  // covers double-tap zoom).
+  useEffect(() => {
+    const prevent = (e: Event) => e.preventDefault()
+    document.addEventListener('gesturestart', prevent)
+    document.addEventListener('gesturechange', prevent)
+    return () => {
+      document.removeEventListener('gesturestart', prevent)
+      document.removeEventListener('gesturechange', prevent)
+    }
+  }, [])
+
   useEffect(() => {
     const handler = () => setFullscreen(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', handler)
@@ -179,8 +200,95 @@ export default function NotebookPageView({
     else containerRef.current?.requestFullscreen()
   }
 
-  const paperWidth = Math.min(containerWidth || 600, MAX_PAPER_WIDTH)
+  // Memoized per type so an unrelated re-render (e.g. the "Saving…/Saved"
+  // indicator ticking right after every stroke) doesn't hand the canvas a
+  // fresh array and force it to re-smooth every stroke on the page while
+  // the next one is being written.
+  const inkAnnotations = useMemo(() => annotations.filter((a) => a.type === 'stroke' || a.type === 'shape'), [annotations])
+  const textAnnotations = useMemo(() => annotations.filter((a) => a.type === 'text'), [annotations])
+  const imageAnnotations = useMemo(() => annotations.filter((a) => a.type === 'image'), [annotations])
+
+  // The scroll area around the paper has 16px padding on each side (px-4).
+  // The paper used to take the FULL container width on top of that padding,
+  // so it overflowed sideways by 32px: a palm could pan it left/right while
+  // writing (the page "jumped") and the left edge was clipped.
+  const paperWidth = Math.min(Math.max((containerWidth || 632) - 32, 200), MAX_PAPER_WIDTH)
   const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
+
+  // Two-finger pinch zooms the paper (GoodNotes-style), around the point
+  // between the fingers; moving both fingers pans at the same time. While
+  // the fingers move, the paper is scaled with a CSS transform straight on
+  // the DOM (no React re-render per frame); the zoom is committed to state
+  // when they lift. Never starts while the Pencil is writing or hovering,
+  // so a palm plus a finger can't zoom the page under the pen.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    let pinch: { d0: number; z0: number; px: number; py: number } | null = null
+    const isFinger = (t: Touch) => (t as Touch & { touchType?: string }).touchType !== 'stylus'
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+    const mid = (t: TouchList) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 })
+    const apply = (z: number, m: { x: number; y: number }, px: number, py: number) => {
+      const box = zoomBoxRef.current
+      const paper = paperWrapRef.current
+      if (!box || !paper) return
+      box.style.width = `${paperWidth * z}px`
+      box.style.height = `${paperHeight * z}px`
+      paper.style.transform = `scale(${z})`
+      zoomRef.current = z
+      const r = box.getBoundingClientRect()
+      el.scrollLeft += r.left + px * z - m.x
+      el.scrollTop += r.top + py * z - m.y
+    }
+    const onStart = (e: TouchEvent) => {
+      if (pinch || e.touches.length !== 2) return
+      if (!isFinger(e.touches[0]) || !isFinger(e.touches[1]) || penIsBusy()) return
+      const box = zoomBoxRef.current
+      if (!box) return
+      e.preventDefault()
+      const m = mid(e.touches)
+      const r = box.getBoundingClientRect()
+      const z = zoomRef.current
+      pinch = { d0: Math.max(dist(e.touches), 1), z0: z, px: (m.x - r.left) / z, py: (m.y - r.top) / z }
+      startPinch()
+    }
+    const onMove = (e: TouchEvent) => {
+      if (!pinch) return
+      e.preventDefault()
+      if (e.touches.length < 2) return
+      const z = Math.min(Math.max((pinch.z0 * dist(e.touches)) / pinch.d0, MIN_ZOOM), MAX_ZOOM)
+      apply(z, mid(e.touches), pinch.px, pinch.py)
+    }
+    const onEnd = (e: TouchEvent) => {
+      if (!pinch || e.touches.length >= 2) return
+      pinch = null
+      endPinch()
+      let z = zoomRef.current
+      if (z < 1.05) {
+        z = 1
+        const box = zoomBoxRef.current
+        const paper = paperWrapRef.current
+        if (box && paper) {
+          box.style.width = `${paperWidth}px`
+          box.style.height = `${paperHeight}px`
+          paper.style.transform = ''
+        }
+        zoomRef.current = 1
+      }
+      setZoom(z)
+    }
+    el.addEventListener('touchstart', onStart, { passive: false })
+    el.addEventListener('touchmove', onMove, { passive: false })
+    el.addEventListener('touchend', onEnd)
+    el.addEventListener('touchcancel', onEnd)
+    return () => {
+      el.removeEventListener('touchstart', onStart)
+      el.removeEventListener('touchmove', onMove)
+      el.removeEventListener('touchend', onEnd)
+      el.removeEventListener('touchcancel', onEnd)
+      if (pinch) endPinch()
+    }
+  }, [paperWidth, paperHeight])
 
   // Same "currently-active drawing color/width" convention as PdfViewer —
   // AnnotationCanvas only ever draws with pen/highlighter/shape tools, so
@@ -200,6 +308,7 @@ export default function NotebookPageView({
       className={`h-full w-full flex flex-col bg-white dark:bg-[#0c0d12] overflow-hidden ${
         fullscreen ? 'fixed inset-0 z-[70]' : ''
       }`}
+      style={{ touchAction: 'pan-x pan-y' }}
     >
       <div className="flex items-center justify-between gap-2 border-b border-black/[0.09] dark:border-white/10 px-3 py-2 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 text-sm text-ink/70 dark:text-white/70">
@@ -373,7 +482,10 @@ export default function NotebookPageView({
           onMarkerWidthChange={setMarkerWidth}
           eraserSize={eraserSize}
           onEraserSizeChange={setEraserSize}
-          onInsertImage={(data) => onCreateAnnotation({ type: 'image', data })}
+          onInsertImage={(data) => {
+            onCreateAnnotation({ type: 'image', data })
+            setTool('select') // tap the new image to move, resize, rotate or crop it
+          }}
           inkPalette={paperIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS}
           canUndo={canUndo}
           canRedo={canRedo}
@@ -384,20 +496,34 @@ export default function NotebookPageView({
 
       {/* Fills whatever height is left below the toolbars — see the same
           change (and its rationale) in PdfViewer.tsx. */}
-      <div className="flex-1 min-h-0 overflow-auto flex justify-center py-6 px-4">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto overscroll-contain py-6 px-4">
+        <div ref={zoomBoxRef} className="relative mx-auto" style={{ width: paperWidth * zoom, height: paperHeight * zoom }}>
         <div
           ref={paperWrapRef}
           className="relative shrink-0 shadow-soft"
           style={{
             width: paperWidth,
             height: paperHeight,
+            // Only while zoomed: a transform would make the paper the
+            // containing block of anything position:fixed inside it.
+            transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+            transformOrigin: '0 0',
             backgroundColor: paperColor,
             backgroundImage: templateBackground(page.template, paperColor),
             userSelect: 'none',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
           }}
         >
+          {/* Under the ink: the Pencil writes on top of an image. */}
+          <ImageAnnotationLayer
+            annotations={imageAnnotations}
+            tool={tool}
+            onUpdate={onUpdateAnnotation}
+            onDelete={onDeleteAnnotation}
+          />
           <AnnotationCanvas
-            annotations={annotations.filter((a) => a.type === 'stroke' || a.type === 'shape')}
+            annotations={inkAnnotations}
             tool={tool}
             color={activeColor}
             width={activeWidth}
@@ -408,7 +534,7 @@ export default function NotebookPageView({
             eraserSize={eraserSize}
           />
           <TextAnnotationLayer
-            annotations={annotations.filter((a) => a.type === 'text')}
+            annotations={textAnnotations}
             tool={tool}
             color={textColor}
             backgroundColor={textBackground}
@@ -418,20 +544,16 @@ export default function NotebookPageView({
             onUpdate={onUpdateAnnotation}
             onDelete={onDeleteAnnotation}
           />
-          <ImageAnnotationLayer
-            annotations={annotations.filter((a) => a.type === 'image')}
-            tool={tool}
-            onUpdate={onUpdateAnnotation}
-            onDelete={onDeleteAnnotation}
-          />
 
           {/* Selecting text INSIDE one of this page's own written notes
               surfaces the same "Esplora con PHYGO" reference lookup the PDF
               reader already has over its text — see NoteSelectionPopup.tsx
               for why this needs its own (textarea-selection-based)
               detection instead of reusing TextSelectionPopup. */}
-          <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
         </div>
+        </div>
+        {/* Outside the (possibly scaled) paper: it is position:fixed. */}
+        <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
       </div>
     </div>
   )
