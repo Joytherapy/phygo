@@ -164,6 +164,13 @@ export default function ExerciseLibraryPage() {
     [selectedIds, exercises]
   );
 
+  // ?region=<body_region> (links from the Workspace "Da studiare su PHYGO"
+  // panel): starts filtered on that body region.
+  useEffect(() => {
+    const region = new URLSearchParams(window.location.search).get('region');
+    if (region && /^[a-z-]{2,40}$/.test(region)) setFilter({ type: 'region', value: region });
+  }, []);
+
   function applyFilter(next: LibraryFilter) {
     // Click again on the same chip to clear it.
     setFilter((prev) => (prev && prev.type === next?.type && prev.value === next?.value ? null : next));

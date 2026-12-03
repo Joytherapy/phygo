@@ -164,6 +164,35 @@ interface WorkspaceDict {
     genericError: string
     networkError: string
   }
+  /** "Da studiare su PHYGO": links from the notebook's topic to PHYGO content (Ask panel). */
+  topic: {
+    title: string
+    /** Label of the topic chip, e.g. "Argomento". */
+    label: string
+    edit: string
+    save: string
+    placeholder: string
+    loading: string
+    empty: string
+    error: string
+    /** Under the links: study material, not clinical advice. */
+    note: string
+    sections: { anatomy: string; conditions: string; tests: string; exercises: string; physiology: string; systems: string }
+    orthoTests: (region: string, count: number) => string
+    orthoRegions: { knee: string; shoulder: string; hip: string; spine: string; ankle: string; 'elbow-wrist': string; cervical: string }
+    exercises: (zone: string, count: number) => string
+    phases: (count: number) => string
+    physiologySystems: { muscular: string; neurological: string; cellular: string }
+    systems: Record<string, string>
+    /** Study card: insert it into the notebook page. */
+    insert: string
+    inserted: string
+    insertSection: string
+    insertHint: string
+    more: string
+    openInPhygo: string
+    sourceLabel: string
+  }
   notebook: {
     newPage: string
     duplicatePage: string
@@ -398,6 +427,19 @@ const it: WorkspaceDict = {
     placeholderGeneral: 'Chiedi qualcosa a PHYGO…', emptyGeneral: 'Chiedi a PHYGO un dubbio clinico, un concetto da ripassare o un esercizio da proporre.',
     genericError: 'Qualcosa è andato storto.', networkError: 'Errore di rete — riprova.',
   },
+  topic: {
+    title: 'Da studiare su PHYGO', label: 'Argomento', edit: 'Modifica argomento', save: 'Cerca', placeholder: 'Es. protesi di spalla',
+    loading: 'Cerco i contenuti di PHYGO…', empty: 'Nessun contenuto di PHYGO trovato per questo argomento. Prova a scriverlo in modo diverso (es. "spalla", "LCA").',
+    error: 'Non riesco a caricare i contenuti adesso.', note: 'Materiale di studio della libreria PHYGO, non indicazioni cliniche.',
+    sections: { anatomy: 'Anatomia', conditions: 'Patologie e riabilitazione', tests: 'Test clinici', exercises: 'Esercizi', physiology: 'Fisiologia', systems: 'Organi e sistemi' },
+    orthoTests: (region, n) => `Test ortopedici: ${region} (${n})`,
+    orthoRegions: { knee: 'ginocchio', shoulder: 'spalla', hip: 'anca', spine: 'colonna', ankle: 'caviglia', 'elbow-wrist': 'gomito e polso', cervical: 'cervicale' },
+    exercises: (zone, n) => `Esercizi: ${zone} (${n})`,
+    phases: (n) => `${n} fasi`,
+    physiologySystems: { muscular: 'Fisiologia muscolare', neurological: 'Fisiologia neurologica', cellular: 'Fisiologia cellulare' },
+    systems: { cardiopulmonary: 'Cardiopolmonare', oncology: 'Oncologia', 'pelvic-floor': 'Pavimento pelvico', endocrine: 'Endocrino', urinary: 'Urinario', gastrointestinal: 'Gastrointestinale', immune: 'Immunitario', hematology: 'Ematologia', 'brain-map': 'Neurologia' },
+    insert: 'Inserisci la scheda nel foglio', inserted: 'Scheda inserita nel foglio', insertSection: 'Inserisci', insertHint: 'Apri un quaderno per inserire la scheda nel foglio.', more: 'Approfondisci su PHYGO', openInPhygo: 'Apri su PHYGO', sourceLabel: 'Fonte',
+  },
 }
 
 const en: WorkspaceDict = {
@@ -513,6 +555,19 @@ const en: WorkspaceDict = {
     close: 'Close', disclaimer: 'Answers are study support, not definitive clinical advice.', empty: 'Ask your first question about this document.',
     placeholderGeneral: 'Ask PHYGO anything…', emptyGeneral: 'Ask PHYGO about a clinical doubt, a concept to review or an exercise to suggest.',
     genericError: 'Something went wrong.', networkError: 'Network error — please try again.',
+  },
+  topic: {
+    title: 'Study on PHYGO', label: 'Topic', edit: 'Edit topic', save: 'Search', placeholder: 'E.g. shoulder replacement',
+    loading: 'Looking for PHYGO content…', empty: 'No PHYGO content found for this topic. Try wording it differently (e.g. "shoulder", "ACL").',
+    error: "Can't load the content right now.", note: 'Study material from the PHYGO library, not clinical advice.',
+    sections: { anatomy: 'Anatomy', conditions: 'Conditions and rehab', tests: 'Clinical tests', exercises: 'Exercises', physiology: 'Physiology', systems: 'Organs and systems' },
+    orthoTests: (region, n) => `Orthopedic tests: ${region} (${n})`,
+    orthoRegions: { knee: 'knee', shoulder: 'shoulder', hip: 'hip', spine: 'spine', ankle: 'ankle', 'elbow-wrist': 'elbow and wrist', cervical: 'cervical' },
+    exercises: (zone, n) => `Exercises: ${zone} (${n})`,
+    phases: (n) => `${n} phases`,
+    physiologySystems: { muscular: 'Muscle physiology', neurological: 'Neurophysiology', cellular: 'Cell physiology' },
+    systems: { cardiopulmonary: 'Cardiopulmonary', oncology: 'Oncology', 'pelvic-floor': 'Pelvic floor', endocrine: 'Endocrine', urinary: 'Urinary', gastrointestinal: 'Gastrointestinal', immune: 'Immune', hematology: 'Hematology', 'brain-map': 'Neurology' },
+    insert: 'Insert the card into the page', inserted: 'Card inserted into the page', insertSection: 'Insert', insertHint: 'Open a notebook to insert the card into a page.', more: 'Learn more on PHYGO', openInPhygo: 'Open on PHYGO', sourceLabel: 'Source',
   },
 }
 
@@ -630,6 +685,19 @@ const es: WorkspaceDict = {
     placeholderGeneral: 'Pregunta lo que quieras a PHYGO…', emptyGeneral: 'Pregunta a PHYGO una duda clínica, un concepto para repasar o un ejercicio para proponer.',
     genericError: 'Algo salió mal.', networkError: 'Error de red — inténtalo de nuevo.',
   },
+  topic: {
+    title: 'Estudiar en PHYGO', label: 'Tema', edit: 'Editar tema', save: 'Buscar', placeholder: 'Ej. prótesis de hombro',
+    loading: 'Buscando contenidos de PHYGO…', empty: 'No hay contenidos de PHYGO para este tema. Prueba a escribirlo de otra forma (ej. "hombro", "LCA").',
+    error: 'No se pueden cargar los contenidos ahora.', note: 'Material de estudio de la biblioteca PHYGO, no indicaciones clínicas.',
+    sections: { anatomy: 'Anatomía', conditions: 'Patologías y rehabilitación', tests: 'Pruebas clínicas', exercises: 'Ejercicios', physiology: 'Fisiología', systems: 'Órganos y sistemas' },
+    orthoTests: (region, n) => `Pruebas ortopédicas: ${region} (${n})`,
+    orthoRegions: { knee: 'rodilla', shoulder: 'hombro', hip: 'cadera', spine: 'columna', ankle: 'tobillo', 'elbow-wrist': 'codo y muñeca', cervical: 'cervical' },
+    exercises: (zone, n) => `Ejercicios: ${zone} (${n})`,
+    phases: (n) => `${n} fases`,
+    physiologySystems: { muscular: 'Fisiología muscular', neurological: 'Fisiología neurológica', cellular: 'Fisiología celular' },
+    systems: { cardiopulmonary: 'Cardiopulmonar', oncology: 'Oncología', 'pelvic-floor': 'Suelo pélvico', endocrine: 'Endocrino', urinary: 'Urinario', gastrointestinal: 'Gastrointestinal', immune: 'Inmunitario', hematology: 'Hematología', 'brain-map': 'Neurología' },
+    insert: 'Insertar la ficha en la hoja', inserted: 'Ficha insertada en la hoja', insertSection: 'Insertar', insertHint: 'Abre un cuaderno para insertar la ficha en una hoja.', more: 'Profundiza en PHYGO', openInPhygo: 'Abrir en PHYGO', sourceLabel: 'Fuente',
+  },
 }
 
 const fr: WorkspaceDict = {
@@ -745,6 +813,19 @@ const fr: WorkspaceDict = {
     close: 'Fermer', disclaimer: "Les réponses sont un support d'étude, pas un avis clinique définitif.", empty: 'Posez votre première question sur ce document.',
     placeholderGeneral: 'Demandez ce que vous voulez à PHYGO…', emptyGeneral: 'Demandez à PHYGO un doute clinique, une notion à revoir ou un exercice à proposer.',
     genericError: "Une erreur s'est produite.", networkError: 'Erreur réseau — veuillez réessayer.',
+  },
+  topic: {
+    title: 'À étudier sur PHYGO', label: 'Sujet', edit: 'Modifier le sujet', save: 'Rechercher', placeholder: "Ex. prothèse d'épaule",
+    loading: 'Recherche des contenus PHYGO…', empty: 'Aucun contenu PHYGO pour ce sujet. Essayez une autre formulation (ex. "épaule", "LCA").',
+    error: 'Impossible de charger les contenus pour le moment.', note: "Matériel d'étude de la bibliothèque PHYGO, pas des indications cliniques.",
+    sections: { anatomy: 'Anatomie', conditions: 'Pathologies et rééducation', tests: 'Tests cliniques', exercises: 'Exercices', physiology: 'Physiologie', systems: 'Organes et systèmes' },
+    orthoTests: (region, n) => `Tests orthopédiques : ${region} (${n})`,
+    orthoRegions: { knee: 'genou', shoulder: 'épaule', hip: 'hanche', spine: 'rachis', ankle: 'cheville', 'elbow-wrist': 'coude et poignet', cervical: 'cervical' },
+    exercises: (zone, n) => `Exercices : ${zone} (${n})`,
+    phases: (n) => `${n} phases`,
+    physiologySystems: { muscular: 'Physiologie musculaire', neurological: 'Neurophysiologie', cellular: 'Physiologie cellulaire' },
+    systems: { cardiopulmonary: 'Cardio-pulmonaire', oncology: 'Oncologie', 'pelvic-floor': 'Plancher pelvien', endocrine: 'Endocrinien', urinary: 'Urinaire', gastrointestinal: 'Gastro-intestinal', immune: 'Immunitaire', hematology: 'Hématologie', 'brain-map': 'Neurologie' },
+    insert: 'Insérer la fiche dans la page', inserted: 'Fiche insérée dans la page', insertSection: 'Insérer', insertHint: 'Ouvrez un notebook pour insérer la fiche dans une page.', more: 'Approfondir sur PHYGO', openInPhygo: 'Ouvrir sur PHYGO', sourceLabel: 'Source',
   },
 }
 

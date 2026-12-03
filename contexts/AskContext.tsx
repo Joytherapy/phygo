@@ -17,7 +17,7 @@
 // question generic, which is still a completely fine way to use Ask
 // (nothing in Workspace REQUIRES a document to be open).
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 type AskContextValue = {
   open: boolean
@@ -25,6 +25,14 @@ type AskContextValue = {
   close: () => void
   contextLabel: string | null
   setContextLabel: (label: string | null) => void
+  /** The open notebook's (or document's) topic, e.g. "Protesi di spalla":
+   *  the panel turns it into links to PHYGO content (TopicLinks.tsx). */
+  topic: string | null
+  setTopic: (topic: string | null) => void
+  /** Set by a page that can take text (the open notebook page): the Ask
+   *  panel's study card is inserted with it. */
+  insertText: ((text: string) => boolean) | null
+  setInsertText: (fn: ((text: string) => boolean) | null) => void
 }
 
 const AskContext = createContext<AskContextValue | null>(null)
@@ -32,16 +40,21 @@ const AskContext = createContext<AskContextValue | null>(null)
 export function AskProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [contextLabel, setContextLabelState] = useState<string | null>(null)
+  const [topic, setTopicState] = useState<string | null>(null)
+  const [insertText, setInsertTextState] = useState<((text: string) => boolean) | null>(null)
 
   // Stable identity ([] deps) so useAskContextLabel's effect below never
   // re-fires just because this provider itself re-rendered.
   const setContextLabel = useCallback((label: string | null) => setContextLabelState(label), [])
+  const setTopic = useCallback((t: string | null) => setTopicState(t), [])
+  // Wrapped: a function given to useState's setter would be called as an updater.
+  const setInsertText = useCallback((fn: ((text: string) => boolean) | null) => setInsertTextState(() => fn), [])
   const toggle = useCallback(() => setOpen((v) => !v), [])
   const close = useCallback(() => setOpen(false), [])
 
   const value = useMemo(
-    () => ({ open, toggle, close, contextLabel, setContextLabel }),
-    [open, toggle, close, contextLabel, setContextLabel]
+    () => ({ open, toggle, close, contextLabel, setContextLabel, topic, setTopic, insertText, setInsertText }),
+    [open, toggle, close, contextLabel, setContextLabel, topic, setTopic, insertText, setInsertText]
   )
 
   return <AskContext.Provider value={value}>{children}</AskContext.Provider>
@@ -62,4 +75,28 @@ export function useAskContextLabel(label: string | null) {
     setContextLabel(label)
     return () => setContextLabel(null)
   }, [label, setContextLabel])
+}
+
+/** Call from a notebook or document page with its title: the Ask panel
+ *  shows "Da studiare su PHYGO" links for it. Cleared on unmount. */
+export function useAskTopic(topic: string | null) {
+  const { setTopic } = useAsk()
+  useEffect(() => {
+    setTopic(topic && topic.trim() ? topic.trim() : null)
+    return () => setTopic(null)
+  }, [topic, setTopic])
+}
+
+/** Call from a page that can take text: the Ask panel's "Inserisci nel
+ *  foglio" calls `fn` (true = inserted). Pass null to turn it off. The
+ *  latest `fn` is always used, without re-registering on every render. */
+export function useAskInsertText(fn: ((text: string) => boolean) | null) {
+  const { setInsertText } = useAsk()
+  const latest = useRef(fn)
+  latest.current = fn
+  const enabled = fn !== null
+  useEffect(() => {
+    setInsertText(enabled ? (text: string) => latest.current?.(text) ?? false : null)
+    return () => setInsertText(null)
+  }, [enabled, setInsertText])
 }

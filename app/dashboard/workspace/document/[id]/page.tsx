@@ -6,7 +6,7 @@ import dynamic from 'next/dynamic'
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import WorkspaceShell from '@/components/workspace/WorkspaceShell'
 import ErrorState from '@/components/workspace/ErrorState'
-import { useAskContextLabel } from '@/contexts/AskContext'
+import { useAskContextLabel, useAskTopic } from '@/contexts/AskContext'
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import type { WorkspaceAnnotation, WorkspaceDocument } from '@/lib/workspace/types'
@@ -55,6 +55,8 @@ export default function WorkspaceDocumentPage() {
   // this document still gets the same "Studying X" context it used to,
   // without this page needing to render or manage the panel itself.
   useAskContextLabel(document ? `Studying "${document.name}" in PHYGO Workspace.` : null)
+  // Its name is the topic for "Da studiare su PHYGO" in the Ask panel.
+  useAskTopic(document?.name ?? null)
 
   // Undo/redo covers every annotation type (highlight, pen stroke, line,
   // shape) through the same generic create/delete calls — a single history,
