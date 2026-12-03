@@ -2,7 +2,7 @@
 // encloses, the box around them, and their data moved by an offset.
 // Coordinates are normalized page units (0..1), as stored.
 
-import type { ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from './types'
+import type { ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from './types'
 
 export type Point = { x: number; y: number }
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number }
@@ -62,12 +62,32 @@ export function polygonArea(poly: Point[]): number {
 // come along; a neighbouring line the loop only grazes is left alone.
 const SELECT_SHARE = 1 / 3
 
-/** Ids of the strokes and shapes the loop encloses (see SELECT_SHARE). */
-export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): string[] {
+/** A 3x3 grid of points over a box, for boxes (text notes, images). */
+function boxPoints(b: Bounds): Point[] {
+  const pts: Point[] = []
+  for (let i = 0; i <= 2; i++) for (let j = 0; j <= 2; j++) pts.push({ x: b.minX + ((b.maxX - b.minX) * i) / 2, y: b.minY + ((b.maxY - b.minY) * j) / 2 })
+  return pts
+}
+
+/** Where boxes (text notes, images) sit on the page, measured on screen. */
+export type BoxBounds = Map<string, Bounds>
+
+function pointsOf(a: WorkspaceAnnotation, boxes?: BoxBounds): Point[] {
+  const b = boxes?.get(a.id)
+  if (b) return boxPoints(b)
+  return inkPoints(a)
+}
+
+/**
+ * Ids of the strokes, shapes, text notes and images the loop encloses (see
+ * SELECT_SHARE). Text notes and images are taken from `boxes` (their size is
+ * only known on screen); one missing from it is skipped.
+ */
+export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[], boxes?: BoxBounds): string[] {
   if (loop.length < 3) return []
   const out: string[] = []
   for (const a of annotations) {
-    const pts = inkPoints(a)
+    const pts = pointsOf(a, boxes)
     if (!pts.length) continue
     let inside = 0
     for (const p of pts) if (pointInPolygon(p, loop)) inside++
@@ -76,12 +96,12 @@ export function lassoSelect(annotations: WorkspaceAnnotation[], loop: Point[]): 
   return out
 }
 
-export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[]): Bounds | null {
+export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[], boxes?: BoxBounds): Bounds | null {
   const set = new Set(ids)
   let b: Bounds | null = null
   for (const a of annotations) {
     if (!set.has(a.id)) continue
-    for (const p of inkPoints(a)) {
+    for (const p of pointsOf(a, boxes)) {
       if (!b) b = { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }
       else {
         if (p.x < b.minX) b.minX = p.x
@@ -96,8 +116,14 @@ export function selectionBounds(annotations: WorkspaceAnnotation[], ids: string[
 
 const r5 = (n: number) => Math.round(n * 1e5) / 1e5
 
+export type MovableData = StrokeData | ShapeAnnotationData | TextAnnotationData | ImageAnnotationData
+
 /** The annotation's data moved by (dx, dy); everything else unchanged. */
-export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: number): StrokeData | ShapeAnnotationData {
+export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: number): MovableData {
+  if (a.type === 'text' || a.type === 'image') {
+    const d = a.data as TextAnnotationData | ImageAnnotationData
+    return { ...d, x: r5(d.x + dx), y: r5(d.y + dy) }
+  }
   if (a.type === 'shape') {
     const d = a.data as ShapeAnnotationData
     return { ...d, x1: r5(d.x1 + dx), y1: r5(d.y1 + dy), x2: r5(d.x2 + dx), y2: r5(d.y2 + dy) }
@@ -112,4 +138,74 @@ export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: numbe
 /** How far a selection may move and stay on the page. */
 export function moveLimits(b: Bounds) {
   return { minDx: -b.minX, maxDx: 1 - b.maxX, minDy: -b.minY, maxDy: 1 - b.maxY }
+}
+
+// Text notes start at this size when they carry none (see TextAnnotationLayer).
+const TEXT_FONT_SIZE = 14
+const TEXT_BOX_WIDTH = 0.26
+
+/**
+ * The annotation's data scaled by `s` around the point (ox, oy), as if the
+ * page were zoomed there: positions move away from (or towards) it, and
+ * sizes (ink width, note box and font, image width) grow with it.
+ */
+export function scaleAnnotationData(a: WorkspaceAnnotation, ox: number, oy: number, s: number): MovableData {
+  const sx = (x: number) => r5(ox + (x - ox) * s)
+  const sy = (y: number) => r5(oy + (y - oy) * s)
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  if (a.type === 'text') {
+    const d = a.data as TextAnnotationData
+    return {
+      ...d,
+      x: sx(d.x),
+      y: sy(d.y),
+      width: r5((d.width ?? TEXT_BOX_WIDTH) * s),
+      ...(d.height !== undefined ? { height: r5(d.height * s) } : {}),
+      fontSize: r2((d.fontSize ?? TEXT_FONT_SIZE) * s),
+    }
+  }
+  if (a.type === 'image') {
+    const d = a.data as ImageAnnotationData
+    return { ...d, x: sx(d.x), y: sy(d.y), width: r5(d.width * s) }
+  }
+  if (a.type === 'shape') {
+    const d = a.data as ShapeAnnotationData
+    return { ...d, x1: sx(d.x1), y1: sy(d.y1), x2: sx(d.x2), y2: sy(d.y2), width: r2(d.width * s) }
+  }
+  const d = a.data as StrokeData
+  return {
+    ...d,
+    width: r2(d.width * s),
+    points: d.points.map((p): [number, number, number?] => (p.length > 2 && p[2] !== undefined ? [sx(p[0]), sy(p[1]), p[2]] : [sx(p[0]), sy(p[1])])),
+  }
+}
+
+/**
+ * How much a selection may be scaled from its top-left corner: it stays on
+ * the page, and does not shrink below `minPx` on screen (page `w` x `h` px).
+ */
+export function scaleLimits(b: Bounds, w: number, h: number, minPx = 16) {
+  const bw = b.maxX - b.minX
+  const bh = b.maxY - b.minY
+  const max = Math.min(bw > 0 ? (1 - b.minX) / bw : Infinity, bh > 0 ? (1 - b.minY) / bh : Infinity, 8)
+  const sizePx = Math.max(bw * w, bh * h)
+  const min = sizePx > 0 ? Math.min(1, minPx / sizePx) : 1
+  return { min, max: Math.max(1, max) }
+}
+
+/**
+ * The annotation's data in another colour, or null when it keeps its own:
+ * pen ink, shapes and text notes change; highlighter strokes (their own
+ * palette) and images do not.
+ */
+export function recolorAnnotationData(a: WorkspaceAnnotation, color: string): MovableData | null {
+  if (a.type === 'stroke') {
+    const d = a.data as StrokeData
+    return d.tool === 'highlighter' || d.color === color ? null : { ...d, color }
+  }
+  if (a.type === 'shape' || a.type === 'text') {
+    const d = a.data as ShapeAnnotationData | TextAnnotationData
+    return d.color === color ? null : { ...d, color }
+  }
+  return null
 }

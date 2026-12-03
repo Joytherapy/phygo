@@ -2,18 +2,25 @@
 
 // Contextual, responsive annotation toolbar (PHYGO Workspace UX/UI overhaul
 // §2/§3/§33): a short row of "essential" tools that are always visible
-// (Select, Pen, Highlighter, Eraser, Text), a "More" overflow for secondary
-// shape tools (Line, Rectangle, Ellipse), Undo/Redo, and a contextual
+// (Select, Pen, Highlighter, Eraser, Lasso, Text, Image, Line, Rectangle,
+// Ellipse: all in view, GoodNotes-style), Undo/Redo, and a contextual
 // color+thickness row that only appears for the tool that's actually active
 // — never a wall of buttons for every tool at once.
 
-import { useEffect, useRef, useState } from 'react'
-import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso } from 'lucide-react'
-import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
+import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso, Star } from 'lucide-react'
+import { HIGHLIGHT_COLORS, HIGHLIGHT_PALETTE, PEN_COLORS, PEN_PALETTE, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
+import MoreColors from './MoreColors'
+
+/** The quick swatches, plus the current colour when it came from "More
+ *  colours" (so the colour in use always shows, selected). */
+function withCurrent(quick: readonly string[], current: string): readonly string[] {
+  return quick.some((c) => c.toLowerCase() === current.toLowerCase()) ? quick : [...quick, current]
+}
 import { setPencilOnly, usePencilMode } from '@/lib/workspace/pencilMode'
 import { setEraserMode, useEraserMode } from '@/lib/workspace/eraserMode'
+import { sameFavorite, togglePenFavorite, usePenFavorites, type PenFavorite } from '@/lib/workspace/penFavorites'
 import { FONT_SIZES, MAX_FONT_SIZE, MIN_FONT_SIZE, stepFontSize } from './TextAnnotationLayer'
 
 const WIDTHS = [2, 3.5, 5.5]
@@ -30,7 +37,6 @@ const ERASER_SIZES = [14, 26, 44]
 // need to fit in a tight margin. 14 (the pre-existing hardcoded default)
 // stays one of the presets so nothing changes for anyone who never touches
 // this control.
-const MORE_TOOLS: AnnotationTool[] = ['line', 'rect', 'ellipse']
 
 export default function AnnotationToolbar({
   tool,
@@ -102,21 +108,10 @@ export default function AnnotationToolbar({
   showLasso?: boolean
 }) {
   const ui = useWorkspaceUi()
-  const [moreOpen, setMoreOpen] = useState(false)
   const { pencilOnly, pencilSeen } = usePencilMode()
-  const moreRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!moreOpen) return
-    const onClick = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false)
-    }
-    document.addEventListener('mousedown', onClick)
-    return () => document.removeEventListener('mousedown', onClick)
-  }, [moreOpen])
 
   const btn = (active: boolean) =>
-    `flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+    `flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
       active ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
     }`
 
@@ -125,87 +120,69 @@ export default function AnnotationToolbar({
   const isEraser = tool === 'eraser'
   const eraserMode = useEraserMode()
   const isText = tool === 'text'
-  const moreActive = MORE_TOOLS.includes(tool)
 
-  const moreLabel = tool === 'line' ? ui.annotate.line : tool === 'rect' ? ui.annotate.rectangle : tool === 'ellipse' ? ui.annotate.ellipse : null
+  // Favourite pens: the current pen (or highlighter) can be saved; a saved
+  // one sets tool, colour and thickness in one tap.
+  const favorites = usePenFavorites()
+  const current: PenFavorite | null =
+    tool === 'pen' ? { tool: 'pen', color: inkColor, width } : isHighlighter ? { tool: 'highlighter', color: markerColor, width: markerWidth } : null
+  const currentSaved = !!current && favorites.some((f) => sameFavorite(f, current))
+  const pickFavorite = (f: PenFavorite) => {
+    onToolChange(f.tool)
+    if (f.tool === 'pen') {
+      onInkColorChange(f.color)
+      onWidthChange(f.width)
+    } else {
+      onMarkerColorChange(f.color)
+      onMarkerWidthChange(f.width)
+    }
+  }
 
   return (
     <div className="flex items-center gap-1 border-b border-black/[0.09] dark:border-white/10 px-3 py-2 flex-wrap">
       {/* Essential tools — always visible, desktop and mobile alike (§33) */}
       <button onClick={() => onToolChange('select')} aria-label={ui.annotate.select} title={ui.annotate.select} className={btn(tool === 'select')}>
-        <MousePointer2 size={15} />
+        <MousePointer2 size={17} />
       </button>
       <button onClick={() => onToolChange('pen')} aria-label={ui.annotate.pen} title={ui.annotate.pen} className={btn(tool === 'pen')}>
-        <Pencil size={15} />
+        <Pencil size={17} />
       </button>
       <button onClick={() => onToolChange('highlighter')} aria-label={ui.annotate.highlighter} title={ui.annotate.highlighter} className={btn(isHighlighter)}>
-        <Highlighter size={15} />
+        <Highlighter size={17} />
       </button>
       <button onClick={() => onToolChange('eraser')} aria-label={ui.annotate.eraser} title={ui.annotate.eraser} className={btn(tool === 'eraser')}>
-        <Eraser size={15} />
+        <Eraser size={17} />
       </button>
       {showLasso && (
         <button onClick={() => onToolChange('lasso')} aria-label={ui.annotate.lasso} title={ui.annotate.lasso} className={btn(tool === 'lasso')}>
-          <Lasso size={15} />
+          <Lasso size={17} />
         </button>
       )}
       <button onClick={() => onToolChange('text')} aria-label={ui.annotate.text} title={ui.annotate.text} className={btn(isText)}>
-        <Type size={15} />
+        <Type size={17} />
       </button>
       <InsertImageButton onInsert={onInsertImage} />
 
-      {/* Secondary shape tools, tucked under "More" so the primary row stays
-          short and legible on mobile (§33). */}
-      <div className="relative" ref={moreRef}>
-        <button onClick={() => setMoreOpen((v) => !v)} aria-label={ui.annotate.shape} title={ui.annotate.shape} className={btn(moreActive || moreOpen)}>
-          <MoreHorizontal size={15} />
-        </button>
-        {moreOpen && (
-          <div className="absolute left-0 top-full z-40 mt-1 flex items-center gap-1 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] shadow-lift p-1">
-            <button
-              onClick={() => {
-                onToolChange('line')
-                setMoreOpen(false)
-              }}
-              aria-label={ui.annotate.line}
-              title={ui.annotate.line}
-              className={btn(tool === 'line')}
-            >
-              <Minus size={15} />
-            </button>
-            <button
-              onClick={() => {
-                onToolChange('rect')
-                setMoreOpen(false)
-              }}
-              aria-label={ui.annotate.rectangle}
-              title={ui.annotate.rectangle}
-              className={btn(tool === 'rect')}
-            >
-              <Square size={15} />
-            </button>
-            <button
-              onClick={() => {
-                onToolChange('ellipse')
-                setMoreOpen(false)
-              }}
-              aria-label={ui.annotate.ellipse}
-              title={ui.annotate.ellipse}
-              className={btn(tool === 'ellipse')}
-            >
-              <Circle size={15} />
-            </button>
-          </div>
-        )}
-      </div>
+      {/* Shapes, always in view (field request: nothing essential hidden
+          behind a "more" menu, as in GoodNotes). */}
+      <div className="mx-0.5 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
+      <button onClick={() => onToolChange('line')} aria-label={ui.annotate.line} title={ui.annotate.line} className={btn(tool === 'line')} data-shape-tool="line">
+        <Minus size={17} />
+      </button>
+      <button onClick={() => onToolChange('rect')} aria-label={ui.annotate.rectangle} title={ui.annotate.rectangle} className={btn(tool === 'rect')} data-shape-tool="rect">
+        <Square size={17} />
+      </button>
+      <button onClick={() => onToolChange('ellipse')} aria-label={ui.annotate.ellipse} title={ui.annotate.ellipse} className={btn(tool === 'ellipse')} data-shape-tool="ellipse">
+        <Circle size={17} />
+      </button>
 
       <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
 
       <button onClick={onUndo} disabled={!canUndo} aria-label={ui.annotate.undo} title={ui.annotate.undo} className={`${btn(false)} disabled:opacity-30`}>
-        <Undo2 size={15} />
+        <Undo2 size={17} />
       </button>
       <button onClick={onRedo} disabled={!canRedo} aria-label={ui.annotate.redo} title={ui.annotate.redo} className={`${btn(false)} disabled:opacity-30`}>
-        <Redo2 size={15} />
+        <Redo2 size={17} />
       </button>
 
       {/* Apple Pencil: shown once a stylus has been used on this device.
@@ -218,11 +195,47 @@ export default function AnnotationToolbar({
           title={pencilOnly ? ui.annotate.pencilOnlyOn : ui.annotate.pencilOnlyOff}
           className={btn(pencilOnly)}
         >
-          {pencilOnly ? <PenLine size={15} /> : <Hand size={15} />}
+          {pencilOnly ? <PenLine size={17} /> : <Hand size={17} />}
         </button>
       )}
 
-      {moreActive && <span className="ml-1 hidden sm:inline text-[11px] text-ink/30 dark:text-white/30">{moreLabel}</span>}
+      {(favorites.length > 0 || current) && (
+        <>
+          <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
+          <div className="flex items-center gap-0.5" data-pen-favorites>
+            {favorites.map((f) => {
+              const on = !!current && sameFavorite(f, current)
+              return (
+                <button
+                  key={`${f.tool}${f.color}${f.width}`}
+                  onClick={() => pickFavorite(f)}
+                  aria-label={`${ui.annotate.favoritePen}: ${f.tool === 'pen' ? ui.annotate.pen : ui.annotate.highlighter} ${f.color} ${f.width}`}
+                  aria-pressed={on}
+                  data-favorite={`${f.tool}:${f.color}:${f.width}`}
+                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${on ? 'bg-[#7C83FF]/10 ring-1 ring-[#7C83FF]/50' : 'hover:bg-ink/5 dark:hover:bg-white/10'}`}
+                >
+                  {f.tool === 'pen' ? (
+                    <span className="rounded-full" style={{ width: Math.min(16, Math.max(6, f.width * 2.4)), height: Math.min(16, Math.max(6, f.width * 2.4)), backgroundColor: f.color }} />
+                  ) : (
+                    <span className="rounded-sm" style={{ width: 16, height: Math.min(12, Math.max(5, f.width * 0.45)), backgroundColor: f.color, opacity: 0.75 }} />
+                  )}
+                </button>
+              )
+            })}
+            {current && (
+              <button
+                onClick={() => togglePenFavorite(current)}
+                aria-label={currentSaved ? ui.annotate.favoriteRemove : ui.annotate.favoriteAdd}
+                title={currentSaved ? ui.annotate.favoriteRemove : ui.annotate.favoriteAdd}
+                aria-pressed={currentSaved}
+                className={btn(false)}
+              >
+                <Star size={14} className={currentSaved ? 'fill-[#F0B44C] text-[#F0B44C]' : ''} />
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Contextual settings — only for the tool that's actually active,
           never all at once (§3). */}
@@ -230,7 +243,7 @@ export default function AnnotationToolbar({
         <>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
-            {inkPalette.map((c) => (
+            {withCurrent(inkPalette, inkColor).map((c) => (
               <button
                 key={c}
                 onClick={() => onInkColorChange(c)}
@@ -239,6 +252,7 @@ export default function AnnotationToolbar({
                 style={{ backgroundColor: c }}
               />
             ))}
+            <MoreColors value={inkColor} colors={PEN_PALETTE} onChange={onInkColorChange} />
           </div>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
@@ -248,7 +262,7 @@ export default function AnnotationToolbar({
                 onClick={() => onWidthChange(w)}
                 aria-label={`${ui.annotate.thickness} ${w}`}
                 title={`${ui.annotate.thickness} ${w}`}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                   width === w ? 'bg-[#7C83FF]/10' : 'hover:bg-ink/5 dark:hover:bg-white/10'
                 }`}
               >
@@ -266,7 +280,7 @@ export default function AnnotationToolbar({
         <>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
-            {HIGHLIGHT_COLORS.map((c) => (
+            {withCurrent(HIGHLIGHT_COLORS, markerColor).map((c) => (
               <button
                 key={c}
                 onClick={() => onMarkerColorChange(c)}
@@ -275,6 +289,7 @@ export default function AnnotationToolbar({
                 style={{ backgroundColor: c }}
               />
             ))}
+            <MoreColors value={markerColor} colors={HIGHLIGHT_PALETTE} onChange={onMarkerColorChange} />
           </div>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
@@ -284,7 +299,7 @@ export default function AnnotationToolbar({
                 onClick={() => onMarkerWidthChange(w)}
                 aria-label={`${ui.annotate.thickness} ${w}`}
                 title={`${ui.annotate.thickness} ${w}`}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                   markerWidth === w ? 'bg-[#7C83FF]/10' : 'hover:bg-ink/5 dark:hover:bg-white/10'
                 }`}
               >
@@ -314,7 +329,7 @@ export default function AnnotationToolbar({
                   eraserMode === m ? 'bg-white dark:bg-[#171821] text-[#7C83FF] shadow-sm' : 'text-ink/50 dark:text-white/50'
                 }`}
               >
-                {m === 'precise' ? <Eraser size={15} /> : <Spline size={15} />}
+                {m === 'precise' ? <Eraser size={17} /> : <Spline size={17} />}
               </button>
             ))}
           </div>
@@ -325,7 +340,7 @@ export default function AnnotationToolbar({
                 onClick={() => onEraserSizeChange(s)}
                 aria-label={`${ui.annotate.eraserSize} ${s}`}
                 title={`${ui.annotate.eraserSize} ${s}`}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                   eraserSize === s ? 'bg-[#7C83FF]/10' : 'hover:bg-ink/5 dark:hover:bg-white/10'
                 }`}
               >

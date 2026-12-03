@@ -19,28 +19,12 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ImagePlus, Camera, Upload, Loader2 } from 'lucide-react'
-import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
+import { readImageDimensions, uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import type { ImageAnnotationData } from '@/lib/workspace/types'
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024 // 25MB — a phone photo is a few MB; generous, still bounded
 const DEFAULT_WIDTH = 0.35 // normalized fraction of page width for a freshly inserted photo
-
-function readImageDimensions(file: File): Promise<{ width: number; height: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => {
-      URL.revokeObjectURL(url)
-      resolve({ width: img.naturalWidth || 1, height: img.naturalHeight || 1 })
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      resolve({ width: 1, height: 1 }) // non-fatal — the image still inserts, just without a known aspect ratio
-    }
-    img.src = url
-  })
-}
 
 export default function InsertImageButton({ onInsert }: { onInsert: (data: ImageAnnotationData) => void }) {
   const ui = useWorkspaceUi()
@@ -50,7 +34,6 @@ export default function InsertImageButton({ onInsert }: { onInsert: (data: Image
   const [menuOpen, setMenuOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const supabase = getSupabaseBrowserClient()
 
   useEffect(() => {
     if (!menuOpen) return
@@ -73,29 +56,14 @@ export default function InsertImageButton({ onInsert }: { onInsert: (data: Image
     }
 
     setBusy(true)
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) {
-      setError(ui.annotate.sessionExpired)
-      setBusy(false)
-      return
-    }
-
     const dims = await readImageDimensions(file)
-    const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
-    const storageKey = `${user.id}/${crypto.randomUUID()}.${ext}`
-
-    const { error: uploadError } = await supabase.storage
-      .from('workspace-files')
-      .upload(storageKey, file, { contentType: file.type || 'image/jpeg', upsert: false })
-
+    const up = await uploadWorkspaceImage(file, file.name.split('.').pop() || 'jpg')
     setBusy(false)
-    if (uploadError) {
-      setError(uploadError.message || ui.import.failed)
+    if ('error' in up) {
+      setError(up.error === 'session' ? ui.annotate.sessionExpired : up.error.message || ui.import.failed)
       return
     }
+    const { storageKey } = up
 
     onInsert({
       storageKey,
@@ -137,11 +105,11 @@ export default function InsertImageButton({ onInsert }: { onInsert: (data: Image
         disabled={busy}
         aria-label={ui.annotate.insertImage}
         title={ui.annotate.insertImage}
-        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+        className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
           menuOpen ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
         } disabled:opacity-50`}
       >
-        {busy ? <Loader2 size={15} className="animate-spin" /> : <ImagePlus size={15} />}
+        {busy ? <Loader2 size={17} className="animate-spin" /> : <ImagePlus size={17} />}
       </button>
 
       {menuOpen && (

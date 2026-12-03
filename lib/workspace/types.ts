@@ -75,6 +75,19 @@ export const PEN_COLORS_ON_DARK = ['#F8FAFC', '#67E8F9', '#93C5FD', '#C4B5FD', '
 export type NotebookPageContent = {
   format?: NotebookPageFormat
   paperColor?: string
+  /** "Page from a photo" (as in GoodNotes): the photo IS the page. The page
+   *  takes the photo's shape, the photo fills it edge to edge, under the
+   *  ink, and it is not an annotation (it can't be moved or erased). */
+  background?: NotebookPageBackground
+}
+
+export type NotebookPageBackground = { storageKey: string; naturalWidth: number; naturalHeight: number }
+
+/** Width / height of a notebook page: the photo's for a photo page, else its format's. */
+export function notebookPageRatio(content: NotebookPageContent | null | undefined): number {
+  const bg = content?.background
+  if (bg && bg.naturalWidth > 0 && bg.naturalHeight > 0) return bg.naturalWidth / bg.naturalHeight
+  return NOTEBOOK_PAGE_FORMATS[content?.format || 'a4']?.ratio ?? NOTEBOOK_PAGE_FORMATS.a4.ratio
 }
 
 export type WorkspaceNotebookPage = {
@@ -259,6 +272,20 @@ export const HIGHLIGHT_COLORS = [
 // doesn't work" looks like from the outside. Fixed by leading with a dark
 // "ink" color and reusing PHYGO's own brand accents for the rest.
 export const PEN_COLORS = ['#1E293B', '#4F7CFF', '#32D6A0', '#F97316', '#EF4444'] as const
+// The full pen palette behind "More colours" (GoodNotes-like): dark inks,
+// vivid, medium and light shades of each hue. The five PEN_COLORS stay one
+// tap away in the toolbar; any colour can also be picked freely.
+export const PEN_PALETTE = [
+  '#000000', '#1E293B', '#7F1D1D', '#9A3412', '#854D0E', '#14532D', '#1E3A8A', '#581C87',
+  '#EF4444', '#F97316', '#EAB308', '#22C55E', '#14B8A6', '#3B82F6', '#6366F1', '#A855F7',
+  '#F43F5E', '#FB923C', '#FACC15', '#4ADE80', '#2DD4BF', '#60A5FA', '#818CF8', '#EC4899',
+  '#FFFFFF', '#94A3B8', '#FCA5A5', '#FDBA74', '#FDE68A', '#86EFAC', '#93C5FD', '#F9A8D4',
+] as const
+// Highlighter shades behind "More colours": bright enough to read through.
+export const HIGHLIGHT_PALETTE = [
+  '#FFE066', '#FFF176', '#C6F432', '#5CE488', '#2DD4BF', '#4FC3FF', '#8FB8FF', '#B583FF',
+  '#FF7FC0', '#FF5C5C', '#FFAB4A', '#FFC9A3', '#D4D4D8', '#A3E4D7', '#FDE2F3', '#E9D5FF',
+] as const
 export const TEXT_COLORS = ['#0F172A', '#4F7CFF', '#32D6A0', '#F97316', '#EF4444'] as const
 
 // Optional "sticky note" backgrounds for the Text tool — NOT applied by

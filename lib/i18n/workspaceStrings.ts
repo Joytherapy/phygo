@@ -109,6 +109,20 @@ interface WorkspaceDict {
     lasso: string
     lassoDelete: string
     lassoDuplicate: string
+    lassoColor: string
+    favoriteAdd: string
+    favoriteRemove: string
+    favoritePen: string
+    lassoToText: string
+    lassoToTextBusy: string
+    lassoToTextFailed: string
+    lassoCut: string
+    moreColors: string
+    customColor: string
+    lassoSnap: string
+    lassoSnapBusy: string
+    lassoSnapFailed: string
+    lassoEmpty: string
     imageCropDone: string
     imageRotate: string
     imageDelete: string
@@ -168,6 +182,15 @@ interface WorkspaceDict {
     pageSettings: string
     deletePageConfirm: string
     lastPage: string
+    pages: string
+    reorderPage: string
+    closePages: string
+    pageN: string
+    addPage: string
+    pageFromPhoto: string
+    pageFromPhotoHint: string
+    addingPage: string
+    addPageFailed: string
   }
   tags: {
     addTag: string
@@ -182,6 +205,9 @@ interface WorkspaceDict {
     placeholder: string
     noResults: string
     resultsIn: string
+    inNotes: string
+    notesHint: string
+    pageN: string
   }
   insight: {
     title: string
@@ -296,7 +322,7 @@ const it: WorkspaceDict = {
   },
   annotate: {
     select: 'Seleziona', pen: 'Penna', line: 'Linea', rectangle: 'Rettangolo', ellipse: 'Cerchio',
-    highlighter: 'Evidenziatore', eraser: 'Gomma', eraserSize: 'Dimensione gomma', pencilOnlyOn: 'Solo Apple Pencil scrive: il dito scorre la pagina (tocca per disegnare anche col dito)', pencilOnlyOff: 'Anche il dito disegna (tocca per scrivere solo con la Pencil)', eraserPrecise: 'Gomma precisa: cancella solo dove passi', eraserWholeStroke: 'Gomma a tratto intero: tocchi un tratto e sparisce tutto', lasso: 'Lazo: cerchia la scrittura per spostarla', lassoDelete: 'Elimina selezione', lassoDuplicate: 'Duplica selezione', imageCrop: 'Ritaglia', imageCropDone: 'Fine', imageRotate: 'Ruota di 90°', imageDelete: 'Elimina immagine', text: 'Testo', textPlaceholder: 'Scrivi una nota…', shape: 'Forma',
+    highlighter: 'Evidenziatore', eraser: 'Gomma', eraserSize: 'Dimensione gomma', pencilOnlyOn: 'Solo Apple Pencil scrive: il dito scorre la pagina (tocca per disegnare anche col dito)', pencilOnlyOff: 'Anche il dito disegna (tocca per scrivere solo con la Pencil)', eraserPrecise: 'Gomma precisa: cancella solo dove passi', eraserWholeStroke: 'Gomma a tratto intero: tocchi un tratto e sparisce tutto', lasso: 'Lazo: cerchia la scrittura per spostarla', lassoDelete: 'Elimina selezione', lassoDuplicate: 'Duplica selezione', lassoColor: 'Cambia colore', favoriteAdd: 'Salva questa penna nei preferiti', favoriteRemove: 'Togli questa penna dai preferiti', favoritePen: 'Penna preferita', lassoToText: 'Converti in testo', lassoToTextBusy: 'Sto leggendo la scrittura…', lassoToTextFailed: 'Non sono riuscito a leggere la scrittura. Riprova.', lassoCut: 'Ritaglia questa parte', moreColors: 'Altri colori', customColor: 'Colore personalizzato', lassoSnap: 'Copia come immagine', lassoSnapBusy: 'Copio…', lassoSnapFailed: 'Copia non riuscita. Riprova.', lassoEmpty: 'Niente da selezionare qui', imageCrop: 'Ritaglia', imageCropDone: 'Fine', imageRotate: 'Ruota di 90°', imageDelete: 'Elimina immagine', text: 'Testo', textPlaceholder: 'Scrivi una nota…', shape: 'Forma',
     color: 'Colore', thickness: 'Spessore', undo: 'Annulla', redo: 'Ripeti', clearPage: 'Cancella annotazioni pagina', noBackground: 'Nessuno sfondo', textSize: 'Dimensione testo', textSmaller: 'Riduci testo', textBigger: 'Ingrandisci testo', resizeBox: 'Ridimensiona riquadro',
     insertImage: 'Inserisci immagine', uploadPhoto: 'Carica foto', takePhoto: 'Scatta foto', imageOnly: 'Seleziona un file immagine',
     fileTooLarge: 'File troppo grande (max {max}MB).', sessionExpired: 'Sessione scaduta — accedi di nuovo.',
@@ -305,11 +331,11 @@ const it: WorkspaceDict = {
     newPage: 'Nuova pagina', duplicatePage: 'Duplica pagina', deletePage: 'Elimina pagina', template: 'Modello',
     templateBlank: 'Bianca', templateRuled: 'A righe', templateGrid: 'A quadretti', templateDotted: 'A puntini', untitled: 'Notebook senza titolo',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Quadrato', paperColor: 'Colore del foglio',
-    pageSettings: 'Impostazioni pagina', deletePageConfirm: 'Eliminare questa pagina?', lastPage: 'Il notebook deve avere almeno una pagina',
+    pageSettings: 'Impostazioni pagina', deletePageConfirm: 'Eliminare questa pagina?', lastPage: 'Il notebook deve avere almeno una pagina', pages: 'Pagine', reorderPage: 'Tieni premuto e trascina per spostare la pagina', closePages: 'Chiudi pagine', pageN: 'Pagina {n}', addPage: 'Aggiungi pagina', pageFromPhoto: 'Pagina da foto', pageFromPhotoHint: 'La foto riempie una pagina nuova: puoi scriverci sopra.', addingPage: 'Aggiungo la pagina…', addPageFailed: 'Non sono riuscito ad aggiungere la pagina. Riprova.',
   },
   tags: { addTag: 'Aggiungi tag', placeholder: 'es. Esame, Anatomia…' },
   save: { saving: 'Salvataggio…', saved: 'Salvato', offline: 'Offline — verrà sincronizzato' },
-  search: { placeholder: 'Cerca nel Workspace…', noResults: 'Nessun risultato', resultsIn: 'in' },
+  search: { placeholder: 'Cerca nel Workspace…', noResults: 'Nessun risultato', resultsIn: 'in', inNotes: 'Nelle note e nei passaggi evidenziati', notesHint: 'Cerca nelle note di testo e nei passaggi evidenziati dei PDF, non nella scrittura a mano.', pageN: 'pagina {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'I collegamenti contestuali alla Libreria PHYGO arriveranno qui.' },
   studyPanel: {
     explore: 'Esplora con PHYGO',
@@ -412,7 +438,7 @@ const en: WorkspaceDict = {
   },
   annotate: {
     select: 'Select', pen: 'Pen', line: 'Line', rectangle: 'Rectangle', ellipse: 'Circle',
-    highlighter: 'Highlighter', eraser: 'Eraser', eraserSize: 'Eraser size', pencilOnlyOn: 'Only the pencil draws, a finger scrolls (tap to let a finger draw too)', pencilOnlyOff: 'A finger draws too (tap to draw with the pencil only)', eraserPrecise: 'Precise eraser: erases only where you pass', eraserWholeStroke: 'Stroke eraser: touch a stroke to erase all of it', lasso: 'Lasso: circle writing to move it', lassoDelete: 'Delete selection', lassoDuplicate: 'Duplicate selection', imageCrop: 'Crop', imageCropDone: 'Done', imageRotate: 'Rotate 90°', imageDelete: 'Delete image', text: 'Text', textPlaceholder: 'Write a note…', shape: 'Shape',
+    highlighter: 'Highlighter', eraser: 'Eraser', eraserSize: 'Eraser size', pencilOnlyOn: 'Only the pencil draws, a finger scrolls (tap to let a finger draw too)', pencilOnlyOff: 'A finger draws too (tap to draw with the pencil only)', eraserPrecise: 'Precise eraser: erases only where you pass', eraserWholeStroke: 'Stroke eraser: touch a stroke to erase all of it', lasso: 'Lasso: circle writing to move it', lassoDelete: 'Delete selection', lassoDuplicate: 'Duplicate selection', lassoColor: 'Change colour', favoriteAdd: 'Save this pen to favourites', favoriteRemove: 'Remove this pen from favourites', favoritePen: 'Favourite pen', lassoToText: 'Convert to text', lassoToTextBusy: 'Reading the handwriting…', lassoToTextFailed: 'Could not read the handwriting. Try again.', lassoCut: 'Cut out this part', moreColors: 'More colours', customColor: 'Custom colour', lassoSnap: 'Copy as image', lassoSnapBusy: 'Copying…', lassoSnapFailed: 'Could not copy. Try again.', lassoEmpty: 'Nothing to select here', imageCrop: 'Crop', imageCropDone: 'Done', imageRotate: 'Rotate 90°', imageDelete: 'Delete image', text: 'Text', textPlaceholder: 'Write a note…', shape: 'Shape',
     color: 'Color', thickness: 'Thickness', undo: 'Undo', redo: 'Redo', clearPage: 'Clear page annotations', noBackground: 'No background', textSize: 'Text size', textSmaller: 'Smaller text', textBigger: 'Bigger text', resizeBox: 'Resize box',
     insertImage: 'Insert image', uploadPhoto: 'Upload photo', takePhoto: 'Take photo', imageOnly: 'Please select an image file',
     fileTooLarge: 'File too large (max {max}MB).', sessionExpired: 'Session expired — please sign in again.',
@@ -421,11 +447,11 @@ const en: WorkspaceDict = {
     newPage: 'New page', duplicatePage: 'Duplicate page', deletePage: 'Delete page', template: 'Template',
     templateBlank: 'Blank', templateRuled: 'Ruled', templateGrid: 'Grid', templateDotted: 'Dotted', untitled: 'Untitled notebook',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Square', paperColor: 'Paper color',
-    pageSettings: 'Page settings', deletePageConfirm: 'Delete this page?', lastPage: 'A notebook must keep at least one page',
+    pageSettings: 'Page settings', deletePageConfirm: 'Delete this page?', lastPage: 'A notebook must keep at least one page', pages: 'Pages', reorderPage: 'Press and hold, then drag to move the page', closePages: 'Close pages', pageN: 'Page {n}', addPage: 'Add page', pageFromPhoto: 'Page from a photo', pageFromPhotoHint: 'The photo fills a new page you can write on.', addingPage: 'Adding the page…', addPageFailed: 'Could not add the page. Try again.',
   },
   tags: { addTag: 'Add tag', placeholder: 'e.g. Exam, Anatomy…' },
   save: { saving: 'Saving…', saved: 'Saved', offline: 'Offline — will sync' },
-  search: { placeholder: 'Search Workspace…', noResults: 'No results', resultsIn: 'in' },
+  search: { placeholder: 'Search Workspace…', noResults: 'No results', resultsIn: 'in', inNotes: 'In notes and highlights', notesHint: 'Searches text notes and highlighted PDF passages, not handwriting.', pageN: 'page {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Contextual links to PHYGO Knowledge will appear here.' },
   studyPanel: {
     explore: 'Explore with PHYGO',
@@ -528,7 +554,7 @@ const es: WorkspaceDict = {
   },
   annotate: {
     select: 'Seleccionar', pen: 'Bolígrafo', line: 'Línea', rectangle: 'Rectángulo', ellipse: 'Círculo',
-    highlighter: 'Resaltador', eraser: 'Borrador', eraserSize: 'Tamaño del borrador', pencilOnlyOn: 'Solo el lápiz dibuja, el dedo desplaza (toca para dibujar también con el dedo)', pencilOnlyOff: 'El dedo también dibuja (toca para dibujar solo con el lápiz)', eraserPrecise: 'Borrador preciso: borra solo por donde pasas', eraserWholeStroke: 'Borrador de trazo: toca un trazo y se borra entero', lasso: 'Lazo: rodea la escritura para moverla', lassoDelete: 'Eliminar selección', lassoDuplicate: 'Duplicar selección', imageCrop: 'Recortar', imageCropDone: 'Listo', imageRotate: 'Girar 90°', imageDelete: 'Eliminar imagen', text: 'Texto', textPlaceholder: 'Escribe una nota…', shape: 'Forma',
+    highlighter: 'Resaltador', eraser: 'Borrador', eraserSize: 'Tamaño del borrador', pencilOnlyOn: 'Solo el lápiz dibuja, el dedo desplaza (toca para dibujar también con el dedo)', pencilOnlyOff: 'El dedo también dibuja (toca para dibujar solo con el lápiz)', eraserPrecise: 'Borrador preciso: borra solo por donde pasas', eraserWholeStroke: 'Borrador de trazo: toca un trazo y se borra entero', lasso: 'Lazo: rodea la escritura para moverla', lassoDelete: 'Eliminar selección', lassoDuplicate: 'Duplicar selección', lassoColor: 'Cambiar color', favoriteAdd: 'Guardar este lápiz en favoritos', favoriteRemove: 'Quitar este lápiz de favoritos', favoritePen: 'Lápiz favorito', lassoToText: 'Convertir en texto', lassoToTextBusy: 'Leyendo la escritura…', lassoToTextFailed: 'No se pudo leer la escritura. Inténtalo de nuevo.', lassoCut: 'Recortar esta parte', moreColors: 'Más colores', customColor: 'Color personalizado', lassoSnap: 'Copiar como imagen', lassoSnapBusy: 'Copiando…', lassoSnapFailed: 'No se pudo copiar. Inténtalo de nuevo.', lassoEmpty: 'Nada que seleccionar aquí', imageCrop: 'Recortar', imageCropDone: 'Listo', imageRotate: 'Girar 90°', imageDelete: 'Eliminar imagen', text: 'Texto', textPlaceholder: 'Escribe una nota…', shape: 'Forma',
     color: 'Color', thickness: 'Grosor', undo: 'Deshacer', redo: 'Rehacer', clearPage: 'Borrar anotaciones de la página', noBackground: 'Sin fondo', textSize: 'Tamaño del texto', textSmaller: 'Reducir texto', textBigger: 'Ampliar texto', resizeBox: 'Redimensionar cuadro',
     insertImage: 'Insertar imagen', uploadPhoto: 'Subir foto', takePhoto: 'Tomar foto', imageOnly: 'Selecciona un archivo de imagen',
     fileTooLarge: 'Archivo demasiado grande (máx. {max}MB).', sessionExpired: 'Sesión caducada — inicia sesión de nuevo.',
@@ -537,11 +563,11 @@ const es: WorkspaceDict = {
     newPage: 'Nueva página', duplicatePage: 'Duplicar página', deletePage: 'Eliminar página', template: 'Plantilla',
     templateBlank: 'En blanco', templateRuled: 'Rayada', templateGrid: 'Cuadriculada', templateDotted: 'Punteada', untitled: 'Cuaderno sin título',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Carta', formatSquare: 'Cuadrado', paperColor: 'Color del papel',
-    pageSettings: 'Ajustes de página', deletePageConfirm: '¿Eliminar esta página?', lastPage: 'Un cuaderno debe tener al menos una página',
+    pageSettings: 'Ajustes de página', deletePageConfirm: '¿Eliminar esta página?', lastPage: 'Un cuaderno debe tener al menos una página', pages: 'Páginas', reorderPage: 'Mantén pulsado y arrastra para mover la página', closePages: 'Cerrar páginas', pageN: 'Página {n}', addPage: 'Añadir página', pageFromPhoto: 'Página desde una foto', pageFromPhotoHint: 'La foto llena una página nueva en la que puedes escribir.', addingPage: 'Añadiendo la página…', addPageFailed: 'No se pudo añadir la página. Inténtalo de nuevo.',
   },
   tags: { addTag: 'Añadir etiqueta', placeholder: 'ej. Examen, Anatomía…' },
   save: { saving: 'Guardando…', saved: 'Guardado', offline: 'Sin conexión — se sincronizará' },
-  search: { placeholder: 'Buscar en Workspace…', noResults: 'Sin resultados', resultsIn: 'en' },
+  search: { placeholder: 'Buscar en Workspace…', noResults: 'Sin resultados', resultsIn: 'en', inNotes: 'En notas y pasajes resaltados', notesHint: 'Busca en notas de texto y pasajes resaltados de los PDF, no en la escritura a mano.', pageN: 'página {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Los enlaces contextuales a la Biblioteca PHYGO aparecerán aquí.' },
   studyPanel: {
     explore: 'Explorar con PHYGO',
@@ -644,7 +670,7 @@ const fr: WorkspaceDict = {
   },
   annotate: {
     select: 'Sélectionner', pen: 'Stylo', line: 'Ligne', rectangle: 'Rectangle', ellipse: 'Cercle',
-    highlighter: 'Surligneur', eraser: 'Gomme', eraserSize: 'Taille de la gomme', pencilOnlyOn: 'Seul le stylet dessine, le doigt fait défiler (touchez pour dessiner aussi au doigt)', pencilOnlyOff: 'Le doigt dessine aussi (touchez pour dessiner seulement au stylet)', eraserPrecise: 'Gomme précise : efface seulement là où vous passez', eraserWholeStroke: 'Gomme à trait : touchez un trait pour l’effacer entièrement', lasso: 'Lasso : entourez l’écriture pour la déplacer', lassoDelete: 'Supprimer la sélection', lassoDuplicate: 'Dupliquer la sélection', imageCrop: 'Recadrer', imageCropDone: 'OK', imageRotate: 'Pivoter de 90°', imageDelete: "Supprimer l'image", text: 'Texte', textPlaceholder: 'Écrivez une note…', shape: 'Forme',
+    highlighter: 'Surligneur', eraser: 'Gomme', eraserSize: 'Taille de la gomme', pencilOnlyOn: 'Seul le stylet dessine, le doigt fait défiler (touchez pour dessiner aussi au doigt)', pencilOnlyOff: 'Le doigt dessine aussi (touchez pour dessiner seulement au stylet)', eraserPrecise: 'Gomme précise : efface seulement là où vous passez', eraserWholeStroke: 'Gomme à trait : touchez un trait pour l’effacer entièrement', lasso: 'Lasso : entourez l’écriture pour la déplacer', lassoDelete: 'Supprimer la sélection', lassoDuplicate: 'Dupliquer la sélection', lassoColor: 'Changer la couleur', favoriteAdd: 'Enregistrer ce stylo en favori', favoriteRemove: 'Retirer ce stylo des favoris', favoritePen: 'Stylo favori', lassoToText: 'Convertir en texte', lassoToTextBusy: 'Lecture de l’écriture…', lassoToTextFailed: 'Impossible de lire l’écriture. Réessayez.', lassoCut: 'Découper cette partie', moreColors: 'Plus de couleurs', customColor: 'Couleur personnalisée', lassoSnap: 'Copier comme image', lassoSnapBusy: 'Copie…', lassoSnapFailed: 'Copie impossible. Réessayez.', lassoEmpty: 'Rien à sélectionner ici', imageCrop: 'Recadrer', imageCropDone: 'OK', imageRotate: 'Pivoter de 90°', imageDelete: "Supprimer l'image", text: 'Texte', textPlaceholder: 'Écrivez une note…', shape: 'Forme',
     color: 'Couleur', thickness: 'Épaisseur', undo: 'Annuler', redo: 'Rétablir', clearPage: 'Effacer les annotations de la page', noBackground: 'Aucun fond', textSize: 'Taille du texte', textSmaller: 'Réduire le texte', textBigger: 'Agrandir le texte', resizeBox: 'Redimensionner le cadre',
     insertImage: 'Insérer une image', uploadPhoto: 'Importer une photo', takePhoto: 'Prendre une photo', imageOnly: 'Sélectionnez un fichier image',
     fileTooLarge: 'Fichier trop volumineux (max {max}Mo).', sessionExpired: 'Session expirée — veuillez vous reconnecter.',
@@ -653,11 +679,11 @@ const fr: WorkspaceDict = {
     newPage: 'Nouvelle page', duplicatePage: 'Dupliquer la page', deletePage: 'Supprimer la page', template: 'Modèle',
     templateBlank: 'Vierge', templateRuled: 'Lignée', templateGrid: 'Quadrillée', templateDotted: 'Pointillée', untitled: 'Notebook sans titre',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Carré', paperColor: 'Couleur du papier',
-    pageSettings: 'Paramètres de la page', deletePageConfirm: 'Supprimer cette page ?', lastPage: 'Un notebook doit garder au moins une page',
+    pageSettings: 'Paramètres de la page', deletePageConfirm: 'Supprimer cette page ?', lastPage: 'Un notebook doit garder au moins une page', pages: 'Pages', reorderPage: 'Maintenez puis glissez pour déplacer la page', closePages: 'Fermer les pages', pageN: 'Page {n}', addPage: 'Ajouter la page', pageFromPhoto: 'Page depuis une photo', pageFromPhotoHint: 'La photo remplit une nouvelle page sur laquelle vous pouvez écrire.', addingPage: 'Ajout de la page…', addPageFailed: 'Impossible d’ajouter la page. Réessayez.',
   },
   tags: { addTag: 'Ajouter un tag', placeholder: 'ex. Examen, Anatomie…' },
   save: { saving: 'Enregistrement…', saved: 'Enregistré', offline: 'Hors ligne — sera synchronisé' },
-  search: { placeholder: 'Rechercher dans le Workspace…', noResults: 'Aucun résultat', resultsIn: 'dans' },
+  search: { placeholder: 'Rechercher dans le Workspace…', noResults: 'Aucun résultat', resultsIn: 'dans', inNotes: 'Dans les notes et passages surlignés', notesHint: 'Cherche dans les notes texte et les passages surlignés des PDF, pas dans l’écriture manuscrite.', pageN: 'page {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Les liens contextuels vers la Bibliothèque PHYGO apparaîtront ici.' },
   studyPanel: {
     explore: 'Explorer avec PHYGO',

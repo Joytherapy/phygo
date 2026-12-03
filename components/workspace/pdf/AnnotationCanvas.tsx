@@ -49,15 +49,24 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Trash2 } from 'lucide-react'
+import { Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
-import type { AnnotationTool, ShapeAnnotationData, StrokeData, WorkspaceAnnotation } from '@/lib/workspace/types'
+import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
+import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
+import { recognizeShape, type SnappedShape } from '@/lib/workspace/shapeSnap'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
-import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, selectionBounds } from '@/lib/workspace/lasso'
+import { useLanguage } from '@/contexts/LanguageContext'
+import { cutImageData } from '@/lib/workspace/imageCut'
+import { uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
+import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
+const SEL_PAD = 8 // px between the selection and its box
+const HANDLE_HIT_PX = 24 // reach of the resize handle for a fingertip
+const HOLD_SNAP_MS = 500 // pen held still this long at the end of a stroke: try a shape
+const HOLD_MOVE_PX = 5 // tremor allowed while holding
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
 const DRAWING_TOOLS: AnnotationTool[] = ['pen', 'highlighter', 'line', 'rect', 'ellipse']
 const FREEHAND_TOOLS: AnnotationTool[] = ['pen', 'highlighter']
@@ -230,10 +239,46 @@ function findScrollParent(el: Element | null): HTMLElement | null {
   return (document.scrollingElement as HTMLElement) ?? null
 }
 
-type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point; lastTs: number }
+type DrawGesture = {
+  kind: 'draw'
+  pointerId: number
+  pointerType: string
+  tool: AnnotationTool
+  color: string
+  width: number
+  points: Pt[]
+  start: Point
+  end: Point
+  lastTs: number
+  /** Pen: where the tip last came to rest (client px) and the timer that
+   *  turns the stroke into a shape if it stays there (see shapeSnap). */
+  hold?: { x: number; y: number; timer: ReturnType<typeof setTimeout> | null }
+  /** The shape the stroke became (normalized); saved instead of the ink. */
+  snap?: SnappedShape
+}
 type EraseGesture = { kind: 'erase'; pointerId: number; pointerType: string }
+type ReplaceAdd =
+  | { type: 'stroke'; data: StrokeData }
+  | { type: 'shape'; data: ShapeAnnotationData }
+  | { type: 'text'; data: TextAnnotationData }
+  | { type: 'image'; data: ImageAnnotationData }
+
+/** The DOM element of a text note or image on the page (see their layers). */
+const boxSelector = (id: string) => `[data-image-id="${id}"], [data-text-id="${id}"]`
+
 type LassoGesture = { kind: 'lasso'; pointerId: number; pointerType: string; points: Point[] }
-type MoveGesture = { kind: 'move'; pointerId: number; pointerType: string; start: Point; dx: number; dy: number; limits: { minDx: number; maxDx: number; minDy: number; maxDy: number } }
+type MoveGesture = {
+  kind: 'move'
+  pointerId: number
+  pointerType: string
+  start: Point
+  dx: number
+  dy: number
+  limits: { minDx: number; maxDx: number; minDy: number; maxDy: number }
+  /** Set when the gesture started on the resize handle: the selection is
+   *  scaled by `s` around its top-left corner instead of moved. */
+  scale?: { ox: number; oy: number; s: number; min: number; max: number; centres: Map<string, { x: number; y: number }> }
+}
 type PanGesture = { kind: 'pan'; pointerId: number; el: HTMLElement; lastX: number; lastY: number; samples: Array<{ t: number; x: number; y: number }> }
 
 export default function AnnotationCanvas({
@@ -246,6 +291,7 @@ export default function AnnotationCanvas({
   onDelete,
   onReplace,
   onMove,
+  boxes = [],
   pageIsDark = false,
   eraserSize = 26,
 }: {
@@ -258,9 +304,12 @@ export default function AnnotationCanvas({
   onDelete: (id: string) => void
   /** One undoable change: remove these annotations, add these. Returns the
    *  new ids. When given, an eraser pass is saved through it as one step. */
-  onReplace?: (removeIds: string[], add: Array<{ type: 'stroke'; data: StrokeData } | { type: 'shape'; data: ShapeAnnotationData }>) => string[]
+  onReplace?: (removeIds: string[], add: ReplaceAdd[]) => string[]
   /** Lasso move, saved as one step. The lasso tool needs onReplace and onMove. */
-  onMove?: (updates: Array<{ id: string; data: StrokeData | ShapeAnnotationData }>) => void
+  onMove?: (updates: Array<{ id: string; data: MovableData }>) => void
+  /** Text notes and images on this page: the lasso selects and moves them
+   *  too (they are drawn by their own layers; the eraser leaves them alone). */
+  boxes?: WorkspaceAnnotation[]
   /** Is the paper dark? Picks the highlighter blend mode (not the app theme). */
   pageIsDark?: boolean
   /** On-screen diameter (px) of the eraser. */
@@ -286,11 +335,18 @@ export default function AnnotationCanvas({
   const lassoRef = useRef<LassoGesture | null>(null)
   const moveRef = useRef<MoveGesture | null>(null)
   const lassoPathRef = useRef<SVGPathElement>(null)
-  const selectionBoxRef = useRef<SVGRectElement>(null)
+  const selectionBoxRef = useRef<SVGGElement>(null)
   const selectionBarRef = useRef<HTMLDivElement>(null)
   const movedPendingRef = useRef(false)
   const [selected, setSelected] = useState<string[]>([])
+  // The last lasso loop, kept for what it can do besides selecting: cut out
+  // the part of an image it went round, or copy that part of a PDF page as
+  // an image (when it held nothing to select). Cleared by the next touch.
+  const [loop, setLoop] = useState<Point[] | null>(null)
+  const [snapState, setSnapState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const [loopOnPdf, setLoopOnPdf] = useState(false)
   const ui = useWorkspaceUi()
+  const { lang } = useLanguage()
   const palmIdsRef = useRef<Set<number>>(new Set())
   const lastPenAtRef = useRef(0)
   const momentumRef = useRef<number | null>(null)
@@ -308,17 +364,82 @@ export default function AnnotationCanvas({
 
   // The lasso selection, minus anything that has left the page since (undo,
   // another device).
+  const selectable = useMemo(() => (boxes.length ? [...annotations, ...boxes] : annotations), [annotations, boxes])
   const liveSelected = useMemo(() => {
     if (!selected.length) return selected
-    const ids = new Set(annotations.map((a) => a.id))
+    const ids = new Set(selectable.map((a) => a.id))
     const kept = selected.filter((id) => ids.has(id))
     return kept.length === selected.length ? selected : kept
-  }, [selected, annotations])
-  const selectedBounds = useMemo(() => (liveSelected.length ? selectionBounds(annotations, liveSelected) : null), [annotations, liveSelected])
+  }, [selected, selectable])
 
   // Latest props for the window-level handlers (which are attached once).
-  const propsRef = useRef({ annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected })
-  propsRef.current = { annotations, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected }
+  const propsRef = useRef({ annotations, selectable, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected })
+  propsRef.current = { annotations, selectable, tool, color, width, onCreateStroke, onCreateShape, onDelete, onReplace, onMove, eraserSize, selected: liveSelected }
+
+  /** Text notes and images, measured where they are on screen (normalized). */
+  const measureBoxes = (ids?: string[]): BoxBounds => {
+    const out: BoxBounds = new Map()
+    const svg = svgRef.current
+    const paper = svg?.parentElement
+    if (!svg || !paper) return out
+    const r = svg.getBoundingClientRect()
+    if (!r.width || !r.height) return out
+    const wanted = ids ? new Set(ids) : null
+    for (const a of propsRef.current.selectable) {
+      if (a.type !== 'text' && a.type !== 'image') continue
+      if (wanted && !wanted.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      if (!el) continue
+      const b = el.getBoundingClientRect()
+      out.set(a.id, { minX: (b.left - r.left) / r.width, minY: (b.top - r.top) / r.height, maxX: (b.right - r.left) / r.width, maxY: (b.bottom - r.top) / r.height })
+    }
+    return out
+  }
+  /** On-screen centres (px, page coordinates) of the selected notes and images. */
+  const boxCentres = () => {
+    const out = new Map<string, { x: number; y: number }>()
+    const svg = svgRef.current
+    const paper = svg?.parentElement
+    const r = svg?.getBoundingClientRect()
+    if (!paper || !r) return out
+    const zoom = r.width / (sizeRef.current.w || r.width)
+    const set = new Set(propsRef.current.selected)
+    for (const a of propsRef.current.selectable) {
+      if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      if (!el) continue
+      const q = el.getBoundingClientRect()
+      out.set(a.id, { x: (q.left + q.width / 2 - r.left) / zoom, y: (q.top + q.height / 2 - r.top) / zoom })
+    }
+    return out
+  }
+
+  const boundsOfSelection = () => {
+    const p = propsRef.current
+    return p.selected.length ? selectionBounds(p.selectable, p.selected, measureBoxes(p.selected)) : null
+  }
+
+  // The selection's box, measured after each render (text notes and images
+  // are only sized on screen).
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [toText, setToText] = useState<'idle' | 'busy' | 'failed'>('idle')
+  useEffect(() => setToText((t) => (t === 'busy' ? t : 'idle')), [liveSelected])
+  useEffect(() => setPaletteOpen(false), [liveSelected]) // a new selection starts with the palette closed
+  const [selectedBounds, setSelectedBounds] = useState<ReturnType<typeof selectionBounds>>(null)
+  const lastSelectableRef = useRef(selectable)
+  useLayoutEffect(() => {
+    // The moved annotations have rendered at their new place: drop the drag
+    // offset (before measuring, so the box is measured where they now are).
+    if (movedPendingRef.current && lastSelectableRef.current !== selectable) {
+      movedPendingRef.current = false
+      setMoveTransform(0, 0)
+    }
+    lastSelectableRef.current = selectable
+    const b = boundsOfSelection()
+    setSelectedBounds((prev) =>
+      prev === b || (prev && b && prev.minX === b.minX && prev.minY === b.minY && prev.maxX === b.maxX && prev.maxY === b.maxY) ? prev : b
+    )
+  })
 
   // --- sizing ---------------------------------------------------------------
 
@@ -466,13 +587,47 @@ export default function AnnotationCanvas({
     g.points.push({ x: n.x, y: n.y, p })
   }
 
+  // --- draw and hold: a held pen stroke becomes a clean shape -----------------
+
+  const armHold = (g: DrawGesture, x: number, y: number) => {
+    if (g.tool !== 'pen' || g.snap) return
+    const h = g.hold
+    if (h && Math.hypot(x - h.x, y - h.y) <= HOLD_MOVE_PX) return // still resting
+    if (h?.timer) clearTimeout(h.timer)
+    g.hold = { x, y, timer: setTimeout(() => trySnap(g), HOLD_SNAP_MS) }
+  }
+
+  const trySnap = (g: DrawGesture) => {
+    if (drawRef.current !== g || g.snap) return
+    const { w, h } = sizeRef.current
+    if (!w || !h) return
+    const shape = recognizeShape(g.points.map((q) => ({ x: q.x * w, y: q.y * h })))
+    if (!shape) return
+    g.snap = { ...shape, x1: shape.x1 / w, y1: shape.y1 / h, x2: shape.x2 / w, y2: shape.y2 / h }
+    clearLive()
+    showSnapPreview(g)
+  }
+
+  const showSnapPreview = (g: DrawGesture) => {
+    const sn = g.snap
+    if (!sn) return
+    updateShapePreview({ ...g, tool: sn.kind, start: { x: sn.x1, y: sn.y1 }, end: { x: sn.x2, y: sn.y2 } })
+  }
+
   const endDraw = (save: boolean) => {
     const g = drawRef.current
     drawRef.current = null
+    if (g?.hold?.timer) clearTimeout(g.hold.timer)
     document.removeEventListener('touchmove', blockEvent)
     hideShapePreviews()
     if (!g) return
     const p = propsRef.current
+
+    if (g.snap) {
+      clearLive()
+      if (save) p.onCreateShape({ ...g.snap, color: g.color, width: g.width })
+      return
+    }
 
     if (FREEHAND_TOOLS.includes(g.tool)) {
       if (!save || g.points.length === 0) {
@@ -656,13 +811,89 @@ export default function AnnotationCanvas({
     const r = rectRef.current
     const areaPx = r ? polygonArea(g.points) * r.width * r.height : 0
     // A tap (or a scribble too small to be a loop) just clears the selection.
-    setSelected(g.points.length < 3 || areaPx < 100 ? [] : lassoSelect(propsRef.current.annotations, g.points))
+    if (g.points.length < 3 || areaPx < 100) {
+      setSelected([])
+      setLoop(null)
+      return
+    }
+    setSelected(lassoSelect(propsRef.current.selectable, g.points, measureBoxes()))
+    setLoop(g.points)
+    setLoopOnPdf(!!pdfCanvas())
+    setSnapState('idle')
   }
 
-  /** Shifts the selected ink on screen while it is dragged (no re-render). */
-  const setMoveTransform = (dxPx: number, dyPx: number) => {
+  /** The page's own PDF rendering (react-pdf), when this canvas is over one. */
+  const pdfCanvas = () => (svgRef.current?.parentElement?.querySelector('canvas.react-pdf__Page__canvas') as HTMLCanvasElement | null) ?? null
+
+  /** The cut-out copy the loop makes of an image (only when exactly one image
+   *  is partly inside it, and nothing else is selected). */
+  const loopCut = useMemo(() => {
+    if (!loop || !size.w || !size.h) return null
+    const cuts: Array<{ id: string; data: ImageAnnotationData }> = []
+    for (const a of selectable) {
+      if (a.type !== 'image') continue
+      const data = cutImageData(a.data as ImageAnnotationData, loop, size.w, size.h)
+      if (data) cuts.push({ id: a.id, data })
+    }
+    if (cuts.length !== 1) return null
+    return liveSelected.every((id) => id === cuts[0].id) ? cuts[0] : null
+  }, [loop, selectable, size, liveSelected])
+
+  const cutLoop = () => {
+    const p = propsRef.current
+    if (!loopCut || !p.onReplace) return
+    setLoop(null)
+    setSelected(p.onReplace([], [{ type: 'image', data: loopCut.data }]))
+  }
+
+  /** "Copy as image": the part of the PDF page inside the loop's box becomes
+   *  an image on the page, right over it and selected, ready to move. */
+  const snapLoop = async () => {
+    const src = pdfCanvas()
+    if (!loop || !src || !src.width || !propsRef.current.onReplace || snapState === 'busy') return
+    let minX = 1
+    let minY = 1
+    let maxX = 0
+    let maxY = 0
+    for (const q of loop) {
+      minX = Math.min(minX, Math.max(0, q.x))
+      minY = Math.min(minY, Math.max(0, q.y))
+      maxX = Math.max(maxX, Math.min(1, q.x))
+      maxY = Math.max(maxY, Math.min(1, q.y))
+    }
+    const sw = (maxX - minX) * src.width
+    const sh = (maxY - minY) * src.height
+    if (sw < 4 || sh < 4) return
+    const k = Math.min(1, 2048 / Math.max(sw, sh))
+    const out = document.createElement('canvas')
+    out.width = Math.max(1, Math.round(sw * k))
+    out.height = Math.max(1, Math.round(sh * k))
+    const ctx = out.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(src, minX * src.width, minY * src.height, sw, sh, 0, 0, out.width, out.height)
+    setSnapState('busy')
+    const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/png'))
+    const up = blob ? await uploadWorkspaceImage(blob, 'png') : null
+    if (!up || 'error' in up) {
+      setSnapState('failed')
+      return
+    }
+    setSnapState('idle')
+    setLoop(null)
+    const cur = propsRef.current
+    if (!cur.onReplace) return
+    const data: ImageAnnotationData = { storageKey: up.storageKey, naturalWidth: out.width, naturalHeight: out.height, x: minX, y: minY, width: maxX - minX }
+    setSelected(cur.onReplace([], [{ type: 'image', data }]))
+  }
+
+  /** Shifts (or scales, see MoveGesture.scale) the selected ink on screen
+   *  while it is dragged (no re-render). */
+  const setMoveTransform = (dxPx: number, dyPx: number, sc?: { s: number; oxPx: number; oyPx: number; centres: Map<string, { x: number; y: number }> }) => {
+    if (sc && sc.s !== 1) return setScaleTransform(sc.s, sc.oxPx, sc.oyPx, sc.centres)
     const t = dxPx || dyPx ? `translate(${dxPx.toFixed(2)} ${dyPx.toFixed(2)})` : null
-    const { annotations: anns, selected: sel } = propsRef.current
+    const { annotations: anns, selectable, selected: sel } = propsRef.current
     const set = new Set(sel)
     const els: Array<Element | null> = anns.filter((a) => set.has(a.id)).map((a) => annotationElRefs.current.get(keyOf(a)) ?? null)
     els.push(selectionBoxRef.current)
@@ -671,6 +902,56 @@ export default function AnnotationCanvas({
       if (t) el.setAttribute('transform', t)
       else el.removeAttribute('transform')
     }
+    // Text notes and images: CSS `translate`, which leaves their own
+    // `transform` (an image's rotation) alone.
+    const paper = svgRef.current?.parentElement
+    if (!paper) return
+    for (const a of selectable) {
+      if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      if (el) {
+        el.style.translate = t ? `${dxPx.toFixed(2)}px ${dyPx.toFixed(2)}px` : ''
+        el.style.scale = ''
+      }
+    }
+  }
+
+  /** The selection scaled by `s` around (oxPx, oyPx), on screen only. Text
+   *  notes and images grow around their own centre (CSS `scale`, which keeps
+   *  an image's rotation) and are shifted so that centre lands where the
+   *  scaling puts it. */
+  const setScaleTransform = (s: number, oxPx: number, oyPx: number, centres: Map<string, { x: number; y: number }>) => {
+    const t = `matrix(${s.toFixed(4)} 0 0 ${s.toFixed(4)} ${(oxPx * (1 - s)).toFixed(2)} ${(oyPx * (1 - s)).toFixed(2)})`
+    const { annotations: anns, selectable, selected: sel } = propsRef.current
+    const set = new Set(sel)
+    const els: Array<Element | null> = anns.filter((a) => set.has(a.id)).map((a) => annotationElRefs.current.get(keyOf(a)) ?? null)
+    els.push(selectionBoxRef.current)
+    for (const el of els) el?.setAttribute('transform', t)
+    const paper = svgRef.current?.parentElement
+    if (!paper) return
+    for (const a of selectable) {
+      if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      const c = centres.get(a.id)
+      if (!el || !c) continue
+      el.style.translate = `${((s - 1) * (c.x - oxPx)).toFixed(2)}px ${((s - 1) * (c.y - oyPx)).toFixed(2)}px`
+      el.style.scale = s.toFixed(4)
+    }
+  }
+
+  /** Where the resize handle is (normalized), for the selection box `b`. */
+  const handleAt = (b: { maxX: number; maxY: number }) => {
+    const { w, h } = sizeRef.current
+    return w && h ? { x: b.maxX + SEL_PAD / w, y: b.maxY + SEL_PAD / h } : null
+  }
+  const onHandle = (n: Point): boolean => {
+    const p = propsRef.current
+    if (p.tool !== 'lasso' || !p.selected.length || !p.onMove) return false
+    const b = boundsOfSelection()
+    const r = rectRef.current
+    const h = b && handleAt(b)
+    if (!h || !r) return false
+    return Math.hypot((n.x - h.x) * r.width, (n.y - h.y) * r.height) <= HANDLE_HIT_PX
   }
 
   const endMove = (save: boolean) => {
@@ -680,13 +961,16 @@ export default function AnnotationCanvas({
     if (selectionBarRef.current) selectionBarRef.current.style.visibility = ''
     if (!g) return
     const p = propsRef.current
-    const movedPx = Math.hypot(g.dx * sizeRef.current.w, g.dy * sizeRef.current.h)
+    const movedPx = g.scale ? Math.abs(g.scale.s - 1) * 100 : Math.hypot(g.dx * sizeRef.current.w, g.dy * sizeRef.current.h)
     if (!save || movedPx < 1 || !p.onMove) {
       setMoveTransform(0, 0)
       return
     }
     const set = new Set(p.selected)
-    const updates = p.annotations.filter((a) => set.has(a.id)).map((a) => ({ id: a.id, data: moveAnnotationData(a, g.dx, g.dy) }))
+    const sc = g.scale
+    const updates = p.selectable
+      .filter((a) => set.has(a.id))
+      .map((a) => ({ id: a.id, data: sc ? scaleAnnotationData(a, sc.ox, sc.oy, sc.s) : moveAnnotationData(a, g.dx, g.dy) }))
     // The shift stays on screen until the moved ink has rendered (no jump back).
     movedPendingRef.current = true
     p.onMove(updates)
@@ -696,12 +980,12 @@ export default function AnnotationCanvas({
   const onSelection = (n: Point): boolean => {
     const p = propsRef.current
     if (p.tool !== 'lasso' || !p.selected.length) return false
-    const b = selectionBounds(p.annotations, p.selected)
+    const b = boundsOfSelection()
     const r = rectRef.current
     if (!b || !r) return false
     const padX = 16 / r.width
     const padY = 16 / r.height
-    return n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY
+    return (n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY) || onHandle(n)
   }
 
   const deleteSelection = () => {
@@ -711,23 +995,97 @@ export default function AnnotationCanvas({
     setSelected([])
   }
 
+  /** The selected handwriting (pen ink, not highlighter or shapes). */
+  const selectedInk = () => {
+    const p = propsRef.current
+    const set = new Set(p.selected)
+    return p.annotations.filter((a) => set.has(a.id) && a.type === 'stroke' && (a.data as StrokeData).tool !== 'highlighter')
+  }
+
+  /**
+   * "Convert to text": the selected handwriting is drawn black on white into
+   * a small PNG, read by the server, and replaced by a text note in its place
+   * (same colour), as one undo step that brings the ink back.
+   */
+  const convertSelectionToText = async () => {
+    const p = propsRef.current
+    const ink = selectedInk()
+    const { w, h } = sizeRef.current
+    if (!p.onReplace || !ink.length || !w || !h || toText === 'busy') return
+    const b = selectionBounds(ink, ink.map((a) => a.id))
+    if (!b) return
+    const PAD = 16
+    const bw = (b.maxX - b.minX) * w + PAD * 2
+    const bh = (b.maxY - b.minY) * h + PAD * 2
+    const k = Math.min(2, 1024 / Math.max(bw, bh))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bw * k))
+    canvas.height = Math.max(1, Math.round(bh * k))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.setTransform(k, 0, 0, k, (PAD - b.minX * w) * k, (PAD - b.minY * h) * k)
+    ctx.fillStyle = '#000000'
+    for (const a of ink) {
+      const d = a.data as StrokeData
+      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink }, { w, h })
+      if (path) ctx.fill(new Path2D(path))
+    }
+    setToText('busy')
+    try {
+      const res = await fetch('/api/workspace/handwriting', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: canvas.toDataURL('image/png'), language: lang }),
+      })
+      const json = await res.json().catch(() => null)
+      const text = typeof json?.text === 'string' ? json.text.trim() : ''
+      if (!res.ok || !text) throw new Error('no text')
+      const lines = Math.max(1, text.split('\n').length)
+      const fontSize = Math.round(Math.min(40, Math.max(12, (((b.maxY - b.minY) * h) / lines) * 0.6)))
+      const color = (ink[0].data as StrokeData).color
+      const cur = propsRef.current
+      if (!cur.onReplace) return
+      const ids = cur.onReplace(
+        ink.map((a) => a.id),
+        [{ type: 'text', data: { x: b.minX, y: b.minY, body: text, color, fontSize, width: Math.min(1 - b.minX, Math.max(0.15, b.maxX - b.minX + 0.02)) } }]
+      )
+      setSelected(ids)
+      setToText('idle')
+    } catch {
+      setToText('failed')
+    }
+  }
+
+  /** Gives the selection another colour, as one undo step. */
+  const recolorSelection = (c: string) => {
+    const p = propsRef.current
+    setPaletteOpen(false)
+    if (!p.onMove || !p.selected.length) return
+    const set = new Set(p.selected)
+    const updates: Array<{ id: string; data: MovableData }> = []
+    for (const a of p.selectable) {
+      if (!set.has(a.id)) continue
+      const data = recolorAnnotationData(a, c)
+      if (data) updates.push({ id: a.id, data })
+    }
+    if (updates.length) p.onMove(updates)
+  }
+
   const duplicateSelection = () => {
     const p = propsRef.current
     if (!p.onReplace || !p.selected.length) return
     const set = new Set(p.selected)
-    const rows = p.annotations.filter((a) => set.has(a.id) && (a.type === 'stroke' || a.type === 'shape'))
-    const b = selectionBounds(rows, rows.map((a) => a.id))
+    const rows = p.selectable.filter((a) => set.has(a.id) && ['stroke', 'shape', 'text', 'image'].includes(a.type))
+    const b = boundsOfSelection()
     if (!b) return
     // The copy lands a little down and to the right, or the other way near the edge.
     const lim = moveLimits(b)
     const OFF = 0.05
     const dx = lim.maxDx >= OFF ? OFF : Math.max(-OFF, lim.minDx)
     const dy = lim.maxDy >= OFF ? OFF : Math.max(-OFF, lim.minDy)
-    const add = rows.map((a) =>
-      a.type === 'shape'
-        ? { type: 'shape' as const, data: moveAnnotationData(a, dx, dy) as ShapeAnnotationData }
-        : { type: 'stroke' as const, data: moveAnnotationData(a, dx, dy) as StrokeData }
-    )
+    const add = rows.map((a) => ({ type: a.type, data: moveAnnotationData(a, dx, dy) }) as ReplaceAdd)
     setSelected(p.onReplace([], add))
   }
 
@@ -775,6 +1133,8 @@ export default function AnnotationCanvas({
 
     const draw = drawRef.current
     if (draw && e.pointerId === draw.pointerId) {
+      if (draw.snap) return // became a shape: it stays as it is until the lift
+      armHold(draw, e.clientX, e.clientY)
       measure() // the page may have moved; keep the line on the paper
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
       // Only samples newer than the last batch: WebKit can redeliver a batch.
@@ -818,6 +1178,19 @@ export default function AnnotationCanvas({
       measure()
       const n = toNorm(e.clientX, e.clientY)
       if (!n) return
+      const sc = mv.scale
+      if (sc) {
+        // How far along the corner's diagonal the finger is, as a ratio.
+        const { w, h } = sizeRef.current
+        const dX = (mv.start.x - sc.ox) * w
+        const dY = (mv.start.y - sc.oy) * h
+        const len2 = dX * dX + dY * dY
+        if (len2 < 1) return
+        const t = (((n.x - sc.ox) * w) * dX + ((n.y - sc.oy) * h) * dY) / len2
+        sc.s = Math.min(sc.max, Math.max(sc.min, t))
+        setMoveTransform(0, 0, { s: sc.s, oxPx: sc.ox * w, oyPx: sc.oy * h, centres: sc.centres })
+        return
+      }
       mv.dx = Math.min(mv.limits.maxDx, Math.max(mv.limits.minDx, n.x - mv.start.x))
       mv.dy = Math.min(mv.limits.maxDy, Math.max(mv.limits.minDy, n.y - mv.start.y))
       setMoveTransform(mv.dx * sizeRef.current.w, mv.dy * sizeRef.current.h)
@@ -958,6 +1331,7 @@ export default function AnnotationCanvas({
     }
 
     if (drawRef.current || eraseRef.current || lassoRef.current || moveRef.current) return // one gesture at a time
+    if (e.pointerType === 'touch') inkInput.fingerInkAt = performance.now() // a finger is writing, not turning the page
 
     measure()
     const n = toNorm(e.clientX, e.clientY)
@@ -965,8 +1339,23 @@ export default function AnnotationCanvas({
     const p = propsRef.current
 
     if (p.tool === 'lasso') {
-      const b = p.selected.length ? selectionBounds(p.annotations, p.selected) : null
-      if (b && onSelection(n)) {
+      const b = boundsOfSelection()
+      setLoop(null) // a kept loop (see `loop`) goes with the next touch
+      if (b && onHandle(n)) {
+        // The corner handle: scale the selection from its top-left corner.
+        const { min, max } = scaleLimits(b, sizeRef.current.w, sizeRef.current.h)
+        moveRef.current = {
+          kind: 'move',
+          pointerId: e.pointerId,
+          pointerType: type,
+          start: handleAt(b) ?? n,
+          dx: 0,
+          dy: 0,
+          limits: moveLimits(b),
+          scale: { ox: b.minX, oy: b.minY, s: 1, min, max, centres: boxCentres() },
+        }
+        if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'
+      } else if (b && onSelection(n)) {
         // Inside the selection: drag it.
         moveRef.current = { kind: 'move', pointerId: e.pointerId, pointerType: type, start: n, dx: 0, dy: 0, limits: moveLimits(b) }
         if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'
@@ -1008,6 +1397,7 @@ export default function AnnotationCanvas({
     if (FREEHAND_TOOLS.includes(g.tool)) {
       pushSample(g, e.clientX, e.clientY, e.pressure)
       drawLive(g)
+      armHold(g, e.clientX, e.clientY)
     } else {
       updateShapePreview(g)
     }
@@ -1051,6 +1441,7 @@ export default function AnnotationCanvas({
       if (lassoRef.current) endLasso(false)
       if (moveRef.current) endMove(false)
       setSelected([])
+      setLoop(null)
       panRef.current = null
       stopMomentum()
       detachWindow()
@@ -1058,14 +1449,6 @@ export default function AnnotationCanvas({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool])
-
-  // The moved ink has rendered at its new place: drop the drag offset.
-  useLayoutEffect(() => {
-    if (!movedPendingRef.current) return
-    movedPendingRef.current = false
-    setMoveTransform(0, 0)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotations])
 
   // Delete / Backspace removes the lasso selection (keyboard on iPad or desktop).
   useEffect(() => {
@@ -1145,7 +1528,30 @@ export default function AnnotationCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotations, pageIsDark, size])
 
-  const SEL_PAD = 8
+  // A loop that selected nothing: what it can still do, or a short "nothing
+  // here" that clears itself (instead of the loop just vanishing).
+  const loopOffer = lassoActive && loop && !liveSelected.length && onReplace ? { cut: !!loopCut, snap: !loopCut && loopOnPdf } : null
+  const loopEmpty = !!loopOffer && !loopOffer.cut && !loopOffer.snap
+  useEffect(() => {
+    if (!loopEmpty) return
+    const t = window.setTimeout(() => setLoop(null), 2500)
+    return () => window.clearTimeout(t)
+  }, [loopEmpty, loop])
+  const loopBox = (() => {
+    if (!loopOffer || !loop || !size.w) return null
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    for (const q of loop) {
+      x0 = Math.min(x0, q.x * size.w)
+      y0 = Math.min(y0, q.y * size.h)
+      x1 = Math.max(x1, q.x * size.w)
+      y1 = Math.max(y1, q.y * size.h)
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  })()
+
   const selBox =
     lassoActive && selectedBounds && size.w > 0
       ? {
@@ -1185,9 +1591,10 @@ export default function AnnotationCanvas({
         }}
       >
         {rendered}
-        {tool === 'line' && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
-        {tool === 'rect' && <rect ref={rectPreviewRef} {...previewCommon} />}
-        {tool === 'ellipse' && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
+        {/* Shape previews; with the pen, for a stroke held into a shape. */}
+        {(tool === 'line' || tool === 'pen') && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
+        {(tool === 'rect' || tool === 'pen') && <rect ref={rectPreviewRef} {...previewCommon} />}
+        {(tool === 'ellipse' || tool === 'pen') && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
         {lassoActive && (
           <path
             ref={lassoPathRef}
@@ -1200,9 +1607,21 @@ export default function AnnotationCanvas({
             style={{ display: 'none', pointerEvents: 'none' }}
           />
         )}
+        {loopOffer && loop && size.w > 0 && (
+          <path
+            data-lasso-kept
+            d={'M' + loop.map((q) => `${(q.x * size.w).toFixed(1)},${(q.y * size.h).toFixed(1)}`).join(' L') + ' Z'}
+            fill="rgba(124,131,255,0.08)"
+            stroke="#7C83FF"
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+            strokeLinejoin="round"
+            style={{ pointerEvents: 'none', opacity: loopEmpty ? 0.5 : 1 }}
+          />
+        )}
         {selBox && (
+          <g ref={selectionBoxRef} style={{ pointerEvents: 'none' }}>
           <rect
-            ref={selectionBoxRef}
             data-lasso-selection
             x={selBox.x}
             y={selBox.y}
@@ -1213,8 +1632,12 @@ export default function AnnotationCanvas({
             stroke="#7C83FF"
             strokeWidth={1.25}
             strokeDasharray="5 4"
-            style={{ pointerEvents: 'none' }}
           />
+          {onMove && (
+            // Resize handle (bottom-right corner).
+            <circle data-lasso-resize cx={selBox.x + selBox.w} cy={selBox.y + selBox.h} r={8} fill="#7C83FF" stroke="#fff" strokeWidth={2} />
+          )}
+          </g>
         )}
         {eraserActive && (
           <circle
@@ -1241,12 +1664,81 @@ export default function AnnotationCanvas({
           style={{ left: Math.max(0, selBox.x), top: selBox.y >= 48 ? selBox.y - 46 : selBox.y + selBox.h + 6, pointerEvents: 'auto' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          {loopCut && (
+            <button type="button" onClick={cutLoop} data-lasso-cut aria-label={ui.annotate.lassoCut} title={ui.annotate.lassoCut} className={barBtn}>
+              <Scissors size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setPaletteOpen((o) => !o)}
+            aria-label={ui.annotate.lassoColor}
+            title={ui.annotate.lassoColor}
+            aria-expanded={paletteOpen}
+            className={barBtn}
+          >
+            <Palette size={16} />
+          </button>
+          {paletteOpen &&
+            ((q: readonly string[]) => (q.some((c) => c.toLowerCase() === color.toLowerCase()) ? q : [...q, color]))(pageIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS).map((c) => (
+              <button key={c} type="button" onClick={() => recolorSelection(c)} aria-label={`${ui.annotate.lassoColor} ${c}`} data-lasso-color={c} className="flex h-9 w-7 items-center justify-center">
+                <span className="h-5 w-5 rounded-full ring-1 ring-black/15 dark:ring-white/20" style={{ background: c }} />
+              </button>
+            ))}
+          {selectedInk().length > 0 && (
+            <button
+              type="button"
+              onClick={convertSelectionToText}
+              disabled={toText === 'busy'}
+              aria-label={toText === 'busy' ? ui.annotate.lassoToTextBusy : ui.annotate.lassoToText}
+              title={ui.annotate.lassoToText}
+              className={barBtn}
+            >
+              {toText === 'busy' ? <Loader2 size={16} className="animate-spin" /> : <Type size={16} />}
+            </button>
+          )}
+          {toText === 'failed' && (
+            <span role="status" className="px-2 text-xs text-red-600 dark:text-red-400">
+              {ui.annotate.lassoToTextFailed}
+            </span>
+          )}
           <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
             <Copy size={16} />
           </button>
           <button type="button" onClick={deleteSelection} aria-label={ui.annotate.lassoDelete} title={ui.annotate.lassoDelete} className={barBtn}>
             <Trash2 size={16} />
           </button>
+        </div>
+      )}
+      {loopOffer && loopBox && (
+        <div
+          data-lasso-offer
+          className="absolute z-30 flex items-center gap-1 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] p-0.5 shadow-lift"
+          style={{ left: Math.max(0, loopBox.x), top: loopBox.y >= 48 ? loopBox.y - 46 : loopBox.y + loopBox.h + 6, pointerEvents: 'auto' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {loopOffer.cut && (
+            <button type="button" onClick={cutLoop} data-lasso-cut className={`${barBtn} w-auto gap-1.5 px-2.5 text-sm`}>
+              <Scissors size={16} />
+              {ui.annotate.lassoCut}
+            </button>
+          )}
+          {loopOffer.snap && (
+            <button type="button" onClick={snapLoop} disabled={snapState === 'busy'} data-lasso-snap className={`${barBtn} w-auto gap-1.5 px-2.5 text-sm`}>
+              {snapState === 'busy' ? <Loader2 size={16} className="animate-spin" /> : <Crop size={16} />}
+              {snapState === 'busy' ? ui.annotate.lassoSnapBusy : ui.annotate.lassoSnap}
+            </button>
+          )}
+          {snapState === 'failed' && (
+            <span role="status" className="px-2 text-xs text-red-600 dark:text-red-400">
+              {ui.annotate.lassoSnapFailed}
+            </span>
+          )}
+          {loopEmpty && (
+            <span role="status" data-lasso-empty className="px-2.5 py-2 text-sm text-ink/70 dark:text-white/70">
+              {ui.annotate.lassoEmpty}
+            </span>
+          )}
         </div>
       )}
     </>

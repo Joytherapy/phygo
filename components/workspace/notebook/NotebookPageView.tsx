@@ -16,8 +16,8 @@ import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
 import {
   ChevronLeft,
+  LayoutGrid,
   ChevronRight,
-  Plus,
   Copy,
   Trash2,
   Settings2,
@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
-  NOTEBOOK_PAGE_FORMATS,
+  notebookPageRatio,
   PEN_COLORS,
   PEN_COLORS_ON_DARK,
   TEXT_COLORS,
@@ -35,6 +35,8 @@ import {
   isDarkColor,
   type AnnotationTool,
   type ImageAnnotationData,
+  type NotebookPageBackground,
+  type NotebookPageContent,
   type NotebookPageFormat,
   type NotebookPageTemplate,
   type ShapeAnnotationData,
@@ -49,6 +51,11 @@ import AnnotationToolbar from '../pdf/AnnotationToolbar'
 import TextAnnotationLayer, { DEFAULT_FONT_SIZE } from '../pdf/TextAnnotationLayer'
 import ImageAnnotationLayer from '../pdf/ImageAnnotationLayer'
 import NoteSelectionPopup from './NoteSelectionPopup'
+import PageThumbnails from './PageThumbnails'
+import NewPageMenu, { type NewPageOptions } from './NewPageMenu'
+import { useSignedUrl } from '@/lib/workspace/signedUrl'
+import { usePageSwipe } from '@/lib/workspace/usePageSwipe'
+import { usePencilMode } from '@/lib/workspace/pencilMode'
 
 export type NotebookCreatableAnnotation =
   | { type: 'stroke'; data: StrokeData }
@@ -61,23 +68,38 @@ export type NotebookCreatableAnnotation =
 // column, so the old cap was leaving real screen space unused; the page
 // area scrolls vertically as needed on shorter screens, same as before.
 const MAX_PAPER_WIDTH = 1000
-const MIN_ZOOM = 1
+const MIN_ZOOM = 0.5 // pinch out to see the whole page small
 const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
 
-function templateBackground(template: NotebookPageTemplate, paperColor: string): string | undefined {
-  const line = isDarkColor(paperColor) ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)'
+/**
+ * The paper's ruling (ruled, grid, dotted), as a CSS background. Faint
+ * hairlines as in GoodNotes (field test, Dec 2026: the grid was too
+ * strong). The spacing is a share of the paper's width, so the lines fall
+ * at the same place under the ink on every screen size and zoom.
+ */
+export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string } {
+  const dark = isDarkColor(paperColor)
+  const line = dark ? 'rgba(255,255,255,0.10)' : 'rgba(30,58,138,0.085)'
+  const dot = dark ? 'rgba(255,255,255,0.22)' : 'rgba(30,41,59,0.22)'
+  const px = (n: number) => `${Math.max(2, n).toFixed(2)}px`
   if (template === 'ruled') {
-    return `repeating-linear-gradient(to bottom, transparent 0, transparent 31px, ${line} 31px, ${line} 32px)`
+    const s = paperWidth * 0.036 // ~7.5 mm on A4
+    return { backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`, backgroundSize: `100% ${px(s)}` }
   }
   if (template === 'grid') {
-    return `repeating-linear-gradient(to bottom, transparent 0, transparent 23px, ${line} 23px, ${line} 24px), repeating-linear-gradient(to right, transparent 0, transparent 23px, ${line} 23px, ${line} 24px)`
+    const s = paperWidth * 0.03 // ~6 mm on A4
+    return {
+      backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px)), linear-gradient(to right, transparent calc(100% - 1px), ${line} calc(100% - 1px))`,
+      backgroundSize: `${px(s)} ${px(s)}`,
+    }
   }
   if (template === 'dotted') {
-    return `radial-gradient(${line} 1px, transparent 1.5px)`
+    const s = paperWidth * 0.03
+    return { backgroundImage: `radial-gradient(circle, ${dot} 0.9px, transparent 1.3px)`, backgroundSize: `${px(s)} ${px(s)}` }
   }
-  return undefined
+  return {}
 }
 
 export default function NotebookPageView({
@@ -101,6 +123,10 @@ export default function NotebookPageView({
   onAddPage,
   onDuplicatePage,
   onDeletePage,
+  notebookId,
+  pages,
+  onGoToPage,
+  onReorderPages,
 }: {
   page: WorkspaceNotebookPage
   pageIndex: number
@@ -121,12 +147,19 @@ export default function NotebookPageView({
   onRedo: () => void
   onPrevPage: () => void
   onNextPage: () => void
-  onAddPage: () => void
+  onAddPage: (opts: NewPageOptions, background?: NotebookPageBackground) => Promise<boolean>
   onDuplicatePage: () => void
   onDeletePage: () => void
+  notebookId: string
+  /** Every page of the notebook, in order (for the thumbnails panel). */
+  pages: WorkspaceNotebookPage[]
+  onGoToPage: (pageId: string) => void
+  onReorderPages: (order: string[]) => void
 }) {
   const ui = useWorkspaceUi()
-  const content = (page.content || {}) as { format?: NotebookPageFormat; paperColor?: string }
+  const content = (page.content || {}) as NotebookPageContent
+  const photoBg = content.background // a page from a photo: the photo is the page
+  const photoUrl = useSignedUrl(photoBg?.storageKey)
   const format: NotebookPageFormat = content.format || 'a4'
   const paperColor = content.paperColor || '#FFFFFF'
   const paperIsDark = isDarkColor(paperColor)
@@ -134,6 +167,7 @@ export default function NotebookPageView({
   const [fullscreen, setFullscreen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const [thumbsOpen, setThumbsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
@@ -214,13 +248,14 @@ export default function NotebookPageView({
   const inkAnnotations = useMemo(() => annotations.filter((a) => a.type === 'stroke' || a.type === 'shape'), [annotations])
   const textAnnotations = useMemo(() => annotations.filter((a) => a.type === 'text'), [annotations])
   const imageAnnotations = useMemo(() => annotations.filter((a) => a.type === 'image'), [annotations])
+  const boxAnnotations = useMemo(() => [...textAnnotations, ...imageAnnotations], [textAnnotations, imageAnnotations])
 
   // The scroll area around the paper has 16px padding on each side (px-4).
   // The paper used to take the FULL container width on top of that padding,
   // so it overflowed sideways by 32px: a palm could pan it left/right while
   // writing (the page "jumped") and the left edge was clipped.
   const paperWidth = Math.min(Math.max((containerWidth || 632) - 32, 200), MAX_PAPER_WIDTH)
-  const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
+  const paperHeight = paperWidth / notebookPageRatio(content)
 
   // Two-finger pinch zooms the paper (GoodNotes-style), around the point
   // between the fingers; moving both fingers pans at the same time. While
@@ -271,7 +306,7 @@ export default function NotebookPageView({
       pinch = null
       endPinch()
       let z = zoomRef.current
-      if (z < 1.05) {
+      if (Math.abs(z - 1) < 0.05) {
         z = 1
         const box = zoomBoxRef.current
         const paper = paperWrapRef.current
@@ -296,6 +331,19 @@ export default function NotebookPageView({
       if (pinch) endPinch()
     }
   }, [paperWidth, paperHeight])
+
+  // Swipe sideways to turn the page (as in GoodNotes), when a finger isn't
+  // writing: with the Select tool, or when only the Pencil writes.
+  const { pencilOnly } = usePencilMode()
+  usePageSwipe({
+    scrollRef,
+    contentRef: zoomBoxRef,
+    enabled: tool === 'select' || (pencilOnly && tool !== 'text'),
+    canPrev: pageIndex > 0,
+    canNext: pageIndex < pageCount - 1,
+    onPrev: onPrevPage,
+    onNext: onNextPage,
+  })
 
   // Two-finger tap = undo, three-finger tap = redo (GoodNotes gestures).
   useMultiFingerTap(scrollRef, (n) => {
@@ -326,6 +374,17 @@ export default function NotebookPageView({
       <div className="flex items-center justify-between gap-2 border-b border-black/[0.09] dark:border-white/10 px-3 py-2 flex-wrap shrink-0">
         <div className="flex items-center gap-1.5 text-sm text-ink/70 dark:text-white/70">
           <button
+            onClick={() => setThumbsOpen((v) => !v)}
+            aria-label={ui.notebook.pages}
+            aria-pressed={thumbsOpen}
+            title={ui.notebook.pages}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+              thumbsOpen ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'hover:bg-ink/5 dark:hover:bg-white/10'
+            }`}
+          >
+            <LayoutGrid size={15} />
+          </button>
+          <button
             onClick={onPrevPage}
             disabled={pageIndex <= 0}
             aria-label="Previous page"
@@ -347,14 +406,11 @@ export default function NotebookPageView({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            onClick={onAddPage}
-            aria-label={ui.notebook.newPage}
-            title={ui.notebook.newPage}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <Plus size={15} />
-          </button>
+          <NewPageMenu
+            current={{ template: page.template, format, paperColor }}
+            onAdd={onAddPage}
+            templateStyle={(t, c) => templateBackground(t, c, 120)}
+          />
           <button
             onClick={onDuplicatePage}
             aria-label={ui.notebook.duplicatePage}
@@ -398,9 +454,10 @@ export default function NotebookPageView({
           <div className="relative" ref={settingsRef}>
             <button
               onClick={() => setSettingsOpen((v) => !v)}
+              disabled={!!photoBg} // a photo page has no format, paper or ruling to pick
               aria-label={ui.notebook.pageSettings}
               title={ui.notebook.pageSettings}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-30 ${
                 settingsOpen ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
               }`}
             >
@@ -451,7 +508,7 @@ export default function NotebookPageView({
                         className={`flex-1 h-7 rounded-lg border transition-colors ${
                           page.template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
                         }`}
-                        style={{ backgroundColor: paperColor, backgroundImage: templateBackground(t, paperColor), backgroundSize: t === 'grid' ? '8px 8px' : t === 'dotted' ? '8px 8px' : undefined }}
+                        style={{ backgroundColor: paperColor, ...templateBackground(t, paperColor, 300) }}
                       />
                     ))}
                   </div>
@@ -510,7 +567,19 @@ export default function NotebookPageView({
 
       {/* Fills whatever height is left below the toolbars — see the same
           change (and its rationale) in PdfViewer.tsx. */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto overscroll-contain py-6 px-4">
+      <div className="relative flex flex-1 min-h-0">
+      {thumbsOpen && (
+        <PageThumbnails
+          notebookId={notebookId}
+          pages={pages}
+          currentPageId={page.id}
+          currentAnnotations={annotations}
+          onSelect={onGoToPage}
+          onReorder={onReorderPages}
+          onClose={() => setThumbsOpen(false)}
+        />
+      )}
+      <div ref={scrollRef} className="flex-1 min-w-0 min-h-0 overflow-auto overscroll-contain py-6 px-4">
         <div ref={zoomBoxRef} className="relative mx-auto" style={{ width: paperWidth * zoom, height: paperHeight * zoom }}>
         <div
           ref={paperWrapRef}
@@ -523,12 +592,23 @@ export default function NotebookPageView({
             transform: zoom !== 1 ? `scale(${zoom})` : undefined,
             transformOrigin: '0 0',
             backgroundColor: paperColor,
-            backgroundImage: templateBackground(page.template, paperColor),
+            ...(photoBg ? {} : templateBackground(page.template, paperColor, paperWidth)),
             userSelect: 'none',
             WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
           }}
         >
+          {photoBg && photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={photoUrl}
+              alt=""
+              draggable={false}
+              data-page-photo
+              className="pointer-events-none absolute inset-0 h-full w-full select-none"
+              style={{ WebkitTouchCallout: 'none' }}
+            />
+          )}
           {/* Under the ink: the Pencil writes on top of an image. */}
           <ImageAnnotationLayer
             annotations={imageAnnotations}
@@ -546,6 +626,7 @@ export default function NotebookPageView({
             onDelete={onDeleteAnnotation}
             onReplace={onReplaceAnnotations}
             onMove={onMoveAnnotations}
+            boxes={boxAnnotations}
             pageIsDark={paperIsDark}
             eraserSize={eraserSize}
           />
@@ -570,6 +651,7 @@ export default function NotebookPageView({
         </div>
         {/* Outside the (possibly scaled) paper: it is position:fixed. */}
         <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
+      </div>
       </div>
     </div>
   )

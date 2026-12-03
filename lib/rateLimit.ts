@@ -145,4 +145,5 @@ export const HOURLY_LIMITS = {
   noteEnrichment: 120, // refine-exercises, refine-plan, exercise-intelligence, science/relevant
   videoRoom: 20, // one room per video appointment
   videoToken: 60, // one per join, for both people in the call, with reconnections
+  handwriting: 60, // lasso -> text in the Workspace, gpt-4o-mini vision on a small image
 } as const;

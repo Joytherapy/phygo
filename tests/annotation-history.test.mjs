@@ -91,3 +91,45 @@ test('moving keeps pressure and the other stroke settings', () => {
   const s = L.moveAnnotationData({ ...a, type: 'shape', data: { kind: 'line', x1: 0.1, y1: 0.1, x2: 0.2, y2: 0.3, color: 'red', width: 3 } }, 0.1, 0.1);
   assert.deepEqual([s.x1, s.y1, s.x2, s.y2, s.color], [0.2, 0.2, 0.3, 0.4, 'red']);
 });
+
+test('scaling a selection: positions and sizes grow around the corner; limits keep it on the page', async () => {
+  const { scaleAnnotationData, scaleLimits } = await load('../lib/workspace/lasso.ts');
+  const stroke = { id: 's', type: 'stroke', data: { tool: 'pen', color: '#000', width: 2, points: [[0.2, 0.2, 0.5], [0.3, 0.4]] } };
+  const d = scaleAnnotationData(stroke, 0.2, 0.2, 2);
+  assert.deepEqual(d.points, [[0.2, 0.2, 0.5], [0.4, 0.6]], 'points scaled from the corner, pressure kept');
+  assert.equal(d.width, 4, 'ink width grows with it');
+
+  const note = { id: 'n', type: 'text', data: { x: 0.3, y: 0.3, body: 'ciao', color: '#000' } };
+  const n = scaleAnnotationData(note, 0.2, 0.2, 1.5);
+  assert.equal(n.x, 0.35);
+  assert.equal(n.y, 0.35);
+  assert.equal(n.fontSize, 21, 'default 14 px font, scaled');
+  assert.equal(n.width, 0.39, 'default box width, scaled');
+  assert.equal(n.body, 'ciao');
+  assert.equal('height' in n, false, 'no height invented');
+
+  const img = { id: 'i', type: 'image', data: { x: 0.5, y: 0.5, width: 0.2, storageKey: 'k', naturalWidth: 10, naturalHeight: 10, rotation: 30 } };
+  const i = scaleAnnotationData(img, 0.5, 0.5, 0.5);
+  assert.deepEqual([i.x, i.y, i.width, i.rotation], [0.5, 0.5, 0.1, 30]);
+
+  const shape = { id: 'r', type: 'shape', data: { kind: 'rect', x1: 0.1, y1: 0.1, x2: 0.2, y2: 0.3, color: '#000', width: 3 } };
+  const r = scaleAnnotationData(shape, 0.1, 0.1, 2);
+  assert.deepEqual([r.x1, r.y1, r.x2, r.y2, r.width], [0.1, 0.1, 0.3, 0.5, 6]);
+
+  // A box from 0.5 to 0.75 wide may grow at most 2x before leaving the page.
+  const lim = scaleLimits({ minX: 0.5, minY: 0.1, maxX: 0.75, maxY: 0.2 }, 1000, 1400);
+  assert.equal(lim.max, 2);
+  assert.ok(lim.min > 0 && lim.min < 0.1, `shrinks to about 16 px (${lim.min})`);
+});
+
+test('recolouring: pen ink, shapes and notes change; highlighter and images keep theirs', async () => {
+  const { recolorAnnotationData: rc } = await load('../lib/workspace/lasso.ts');
+  const red = '#EF4444';
+  assert.equal(rc({ type: 'stroke', data: { tool: 'pen', color: '#000', width: 2, points: [[0, 0]] } }, red).color, red);
+  assert.equal(rc({ type: 'stroke', data: { tool: 'highlighter', color: '#FDE68A', width: 16, points: [[0, 0]] } }, red), null);
+  assert.equal(rc({ type: 'shape', data: { kind: 'line', x1: 0, y1: 0, x2: 1, y2: 1, color: '#000', width: 2 } }, red).color, red);
+  const n = rc({ type: 'text', data: { x: 0, y: 0, body: 'b', color: '#000', backgroundColor: '#FEF3C7' } }, red);
+  assert.deepEqual([n.color, n.backgroundColor, n.body], [red, '#FEF3C7', 'b'], 'only the text colour changes');
+  assert.equal(rc({ type: 'image', data: { x: 0, y: 0, width: 0.2 } }, red), null);
+  assert.equal(rc({ type: 'stroke', data: { tool: 'pen', color: red, width: 2, points: [[0, 0]] } }, red), null, 'already that colour: no change');
+});

@@ -1,6 +1,10 @@
 'use client'
 
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
+import { usePinchZoom } from '@/lib/workspace/usePinchZoom'
+import { usePageSwipe } from '@/lib/workspace/usePageSwipe'
+import { usePencilMode } from '@/lib/workspace/pencilMode'
+import PdfThumbnailRail from './PdfThumbnailRail'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/TextLayer.css'
@@ -47,8 +51,14 @@ import TextSelectionPopup from './TextSelectionPopup'
 // version mismatches that come with pinning one by hand).
 pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`
 
-const MIN_SCALE = 0.5
-const MAX_SCALE = 2.5
+// Zoom is relative to "fit width" (1): pinch with two fingers, or the
+// toolbar's - / + buttons.
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 4
+const ZOOM_STEP = 1.2
+// iPad Safari draws nothing on a canvas over ~16.7 million pixels; pdf.js
+// draws at the screen's pixel ratio, so a deeply zoomed page lowers it.
+const MAX_CANVAS_PIXELS = 16_000_000
 
 export type CreatableAnnotation =
   | { type: 'highlight'; data: HighlightData }
@@ -67,6 +77,8 @@ export default function PdfViewer({
   onCreateAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
+  onReplaceAnnotations,
+  onMoveAnnotations,
   onToggleBookmark,
   savingStatus,
   canUndo,
@@ -82,6 +94,10 @@ export default function PdfViewer({
   onCreateAnnotation: (pageNumber: number, annotation: CreatableAnnotation) => void
   onUpdateAnnotation: (id: string, data: Partial<TextAnnotationData> | Partial<ImageAnnotationData> | Partial<KnowledgeCardAnnotationData>) => void
   onDeleteAnnotation: (id: string) => void
+  /** One gesture that removes and adds annotations (eraser pass, lasso delete or duplicate), undone as one step. */
+  onReplaceAnnotations: (pageNumber: number, removeIds: string[], add: CreatableAnnotation[]) => string[]
+  /** A lasso move, undone as one step. */
+  onMoveAnnotations: (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => void
   onToggleBookmark: (pageNumber: number) => void
   savingStatus: 'idle' | 'saving' | 'saved'
   canUndo: boolean
@@ -101,8 +117,9 @@ export default function PdfViewer({
   // shows, this doesn't gate that render itself.
   const [, setLoadError] = useState(false)
   const [pageNumber, setPageNumber] = useState(Math.max(1, initialPage || 1))
-  const [scale, setScale] = useState(1.1)
-  const [fitWidth, setFitWidth] = useState(true)
+  const [zoom, setZoom] = useState(1)
+  const fitWidth = zoom === 1
+  const [pageAspect, setPageAspect] = useState(1.3) // height / width of the open page
   const [showThumbnails, setShowThumbnails] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
 
@@ -128,16 +145,37 @@ export default function PdfViewer({
     else if (n === 3 && canRedo) onRedo()
   })
   const pageWrapRef = useRef<HTMLDivElement>(null)
-  const pageContainerWidth = useRef<number>(0)
-
+  const zoomBoxRef = useRef<HTMLDivElement>(null)
+  // The width "fit width" fills: the page's own scroll area, less its
+  // padding (it used to be the whole reader's width, so with the
+  // thumbnails open the page was wider than the room it had and its right
+  // side was cut off).
+  const [fitW, setFitW] = useState(800)
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
-    const update = () => {
-      if (containerRef.current) pageContainerWidth.current = containerRef.current.clientWidth
-    }
+    if (pageScrollRef.current !== scrollEl) setScrollEl(pageScrollRef.current)
+  })
+  useEffect(() => {
+    if (!scrollEl) return
+    const update = () => setFitW(Math.max(200, Math.min(scrollEl.clientWidth - 32, 1300)))
     update()
-    window.addEventListener('resize', update)
-    return () => window.removeEventListener('resize', update)
-  }, [])
+    const ro = new ResizeObserver(update)
+    ro.observe(scrollEl)
+    return () => ro.disconnect()
+  }, [scrollEl])
+  // Swipe sideways to turn the page, when a finger isn't writing: with the
+  // Select tool, or when only the Pencil writes (a finger then scrolls).
+  const { pencilOnly } = usePencilMode()
+  usePageSwipe({
+    scrollRef: pageScrollRef,
+    contentRef: zoomBoxRef,
+    enabled: tool === 'select' || (pencilOnly && tool !== 'text'),
+    canPrev: pageNumber > 1,
+    canNext: !!numPages && pageNumber < numPages,
+    onPrev: () => goToPage(pageNumber - 1),
+    onNext: () => goToPage(pageNumber + 1),
+  })
+  const settleZoom = usePinchZoom({ scrollRef: pageScrollRef, boxRef: zoomBoxRef, contentRef: pageWrapRef, zoom, min: MIN_ZOOM, max: MAX_ZOOM, onCommit: setZoom })
 
   const goToPage = useCallback(
     (next: number) => {
@@ -176,6 +214,8 @@ export default function PdfViewer({
     () => annotations.filter((a) => a.page_number === pageNumber && a.type === 'image'),
     [annotations, pageNumber]
   )
+  // Text notes and images the lasso can pick up with the ink.
+  const pageBoxes = useMemo(() => [...pageText, ...pageImages], [pageText, pageImages])
   const pageKnowledgeCards = useMemo(
     () => annotations.filter((a) => a.page_number === pageNumber && a.type === 'knowledge_card'),
     [annotations, pageNumber]
@@ -224,8 +264,11 @@ export default function PdfViewer({
   // WorkspaceShell) — the reader now gets the entire viewport width instead
   // of a max-w-6xl column shared with a sidebar, so the old cap was leaving
   // real screen space unused on a laptop or an iPad in landscape.
-  const effectiveWidth = fitWidth ? Math.min(pageContainerWidth.current || 800, 1300) : undefined
-  const effectiveScale = fitWidth ? undefined : scale
+  const renderWidth = Math.round(fitW * zoom)
+  const canvasPixelRatio = Math.min(
+    typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
+    Math.sqrt(MAX_CANVAS_PIXELS / (renderWidth * renderWidth * pageAspect))
+  )
 
   return (
       <div
@@ -278,27 +321,21 @@ export default function PdfViewer({
 
           <div className="flex items-center gap-1">
             <button
-              onClick={() => {
-                setFitWidth(false)
-                setScale((s) => Math.max(MIN_SCALE, s - 0.15))
-              }}
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z / ZOOM_STEP) * 100) / 100))}
               aria-label={ui.reader.zoomOut}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
             >
               <ZoomOut size={15} />
             </button>
             <button
-              onClick={() => {
-                setFitWidth(false)
-                setScale((s) => Math.min(MAX_SCALE, s + 0.15))
-              }}
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Math.round(z * ZOOM_STEP * 100) / 100))}
               aria-label={ui.reader.zoomIn}
               className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
             >
               <ZoomIn size={15} />
             </button>
             <button
-              onClick={() => setFitWidth(true)}
+              onClick={() => setZoom(1)}
               aria-label={ui.reader.fitWidth}
               className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                 fitWidth ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
@@ -353,6 +390,7 @@ export default function PdfViewer({
               onCreateAnnotation(pageNumber, { type: 'image', data })
               setTool('select') // tap the new image to move, resize, rotate or crop it
             }}
+            showLasso
             canUndo={canUndo}
             canRedo={canRedo}
             onUndo={onUndo}
@@ -407,30 +445,13 @@ export default function PdfViewer({
           }
         >
           <div className="flex flex-1 min-h-0">
-            {showThumbnails && numPages && (
-              <div className="hidden sm:block w-32 shrink-0 border-r border-black/[0.09] dark:border-white/10 h-full overflow-y-auto p-2 space-y-2">
-                {/* Windowed rather than every page at once — a 700-page
-                    textbook should not mount 700 canvases simultaneously. */}
-                {Array.from({ length: Math.min(31, numPages) }, (_, i) => {
-                  const start = Math.max(1, Math.min(pageNumber - 15, numPages - 30))
-                  return start + i
-                })
-                  .filter((p) => p >= 1 && p <= numPages)
-                  .map((p) => (
-                    <button
-                      key={p}
-                      onClick={() => goToPage(p)}
-                      className={`block w-full rounded-lg overflow-hidden border transition-colors ${
-                        p === pageNumber ? 'border-[#7C83FF]' : 'border-black/10 dark:border-white/10'
-                      }`}
-                    >
-                      <Page pageNumber={p} width={100} renderTextLayer={false} renderAnnotationLayer={false} loading={null} />
-                    </button>
-                  ))}
-              </div>
-            )}
+            {showThumbnails && numPages && <PdfThumbnailRail numPages={numPages} current={pageNumber} aspect={pageAspect} onGo={goToPage} />}
 
-            <div ref={pageScrollRef} className="flex-1 min-h-0 overflow-auto flex justify-center py-6 px-4">
+            {/* No justify-center: a centred flex item wider than its scroll
+                area overflows on BOTH sides and its left part can't be
+                scrolled to (a zoomed page was cut off). mx-auto on the
+                page's box centres it while it fits, and only then. */}
+            <div ref={pageScrollRef} className="flex-1 min-h-0 overflow-auto flex py-6 px-4">
               {/* self-start: the scroll container above is a flex row (`flex
                   justify-center`), and a flex item with no explicit height
                   defaults to align-items:stretch on the cross axis — it gets
@@ -449,7 +470,8 @@ export default function PdfViewer({
                   content instead of being stretched, so its height always
                   matches the real rendered page and the overlay covers all
                   of it. */}
-              <div ref={pageWrapRef} className="relative inline-block self-start" style={{ userSelect: selectionEnabled ? 'auto' : 'none' }}>
+              <div ref={zoomBoxRef} className="mx-auto shrink-0 self-start">
+              <div ref={pageWrapRef} className="relative inline-block self-start align-top" style={{ userSelect: selectionEnabled ? 'auto' : 'none' }}>
                 {/* z-0 here (position:relative + an explicit, non-auto
                     z-index) matters more than it looks: pdf.js/react-pdf
                     give the page's own text-selection layer an explicit
@@ -472,8 +494,13 @@ export default function PdfViewer({
                 <div className="relative z-0">
                   <Page
                     pageNumber={pageNumber}
-                    width={effectiveWidth}
-                    scale={effectiveScale}
+                    width={renderWidth}
+                    devicePixelRatio={canvasPixelRatio}
+                    onLoadSuccess={(pg) => {
+                      const v = pg.getViewport({ scale: 1 })
+                      if (v.width > 0) setPageAspect(v.height / v.width)
+                    }}
+                    onRenderSuccess={settleZoom}
                     renderTextLayer
                     renderAnnotationLayer={false}
                     loading={
@@ -531,6 +558,9 @@ export default function PdfViewer({
                   onCreateStroke={(data) => onCreateAnnotation(pageNumber, { type: 'stroke', data })}
                   onCreateShape={(data) => onCreateAnnotation(pageNumber, { type: 'shape', data })}
                   onDelete={onDeleteAnnotation}
+                  onReplace={(removeIds, add) => onReplaceAnnotations(pageNumber, removeIds, add)}
+                  onMove={onMoveAnnotations}
+                  boxes={pageBoxes}
                   eraserSize={eraserSize}
                 />
 
@@ -578,6 +608,7 @@ export default function PdfViewer({
                     })
                   }
                 />
+              </div>
               </div>
             </div>
           </div>

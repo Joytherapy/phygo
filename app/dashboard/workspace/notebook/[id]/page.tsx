@@ -6,12 +6,16 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import WorkspaceShell from '@/components/workspace/WorkspaceShell'
 import ErrorState from '@/components/workspace/ErrorState'
 import NotebookPageView, { type NotebookCreatableAnnotation } from '@/components/workspace/notebook/NotebookPageView'
+import type { NewPageOptions } from '@/components/workspace/notebook/NewPageMenu'
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useAskContextLabel } from '@/contexts/AskContext'
+import { signedUrlFor } from '@/lib/workspace/signedUrl'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
 import type {
+  NotebookPageBackground,
+  NotebookPageContent,
   NotebookPageFormat,
   NotebookPageTemplate,
   TextAnnotationData,
@@ -82,7 +86,10 @@ export default function WorkspaceNotebookPageRoute() {
     setNotebook(loadedNotebook)
     setPages(loadedPages)
 
-    const initialIndex = Math.max(0, loadedPages.findIndex((p) => p.id === loadedNotebook.last_page_id))
+    // ?page=<page id> (a search result) opens that page; otherwise the last one read.
+    const wanted = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('page') : null
+    const wantedIndex = wanted ? loadedPages.findIndex((p) => p.id === wanted) : -1
+    const initialIndex = wantedIndex >= 0 ? wantedIndex : Math.max(0, loadedPages.findIndex((p) => p.id === loadedNotebook.last_page_id))
     setPageIndex(initialIndex === -1 ? 0 : initialIndex)
     setLoading(false)
 
@@ -99,39 +106,84 @@ export default function WorkspaceNotebookPageRoute() {
 
   // Annotations are loaded per page (a notebook page's id IS the target_id
   // — unlike a PDF document, there's no shared parent id + page_number to
-  // fetch once for every page at once) — refetched whenever the current
-  // page changes, and undo/redo is scoped to whatever page is on screen.
+  // fetch once for every page at once), and undo/redo is scoped to whatever
+  // page is on screen.
+  //
+  // Turning pages must be instant (swiping back and forth like a book), so
+  // every page seen or next to the current one is kept in memory: a page
+  // turn shows it at once, then quietly checks the server for changes made
+  // elsewhere. Only a page never loaded shows the spinner.
+  const pageCache = useRef(new Map<string, WorkspaceAnnotation[]>())
+  const switchedFrom = useRef<WorkspaceAnnotation[] | null>(null)
+  const loadPageAnnotations = useCallback(
+    async (pageId: string): Promise<{ list: WorkspaceAnnotation[]; fromServer: boolean }> => {
+      const [server, pending] = await Promise.all([
+        fetch(`/api/workspace/annotations?targetType=notebook_page&targetId=${pageId}`)
+          .then(async (res) => (res.ok ? ((await res.json()).annotations as WorkspaceAnnotation[]) || [] : null))
+          .catch(() => null), // offline
+        userId ? pendingAnnotationChanges(userId) : Promise.resolve([]),
+      ])
+      // Strokes still waiting on this device (written offline or just
+      // before a reload) are laid over what the server has — and still show
+      // when the server can't be reached.
+      return { list: applyPending(server || [], pending, { type: 'notebook_page', id: pageId }), fromServer: !!server }
+    },
+    [userId]
+  )
+
   useEffect(() => {
     if (!currentPage) return
-    setPageLoading(true)
     setUndoStack([])
     setRedoStack([])
-    // Clear synchronously before the fetch resolves — otherwise the new
-    // page's blank paper renders for a moment with the PREVIOUS page's
-    // annotations still on screen.
-    setAnnotations([])
     const pageId = currentPage.id
+    const cached = pageCache.current.get(pageId)
+    // What is on screen now belongs to the previous page: never cache it
+    // under this one (see the effect below).
+    switchedFrom.current = annotations
+    // Cleared (or swapped for the cached copy) synchronously — otherwise the
+    // new page renders for a moment with the PREVIOUS page's annotations.
+    setAnnotations(cached ?? [])
+    setPageLoading(!cached)
     let stale = false // page changed before this response arrived
-    Promise.all([
-      fetch(`/api/workspace/annotations?targetType=notebook_page&targetId=${currentPage.id}`).then((res) => res.json()),
-      userId ? pendingAnnotationChanges(userId) : Promise.resolve([]),
-    ])
-      .then(([json, pending]) => {
+    loadPageAnnotations(pageId)
+      .then(({ list: loaded }) => {
         if (stale) return
-        // Strokes still waiting on this device (written offline or just
-        // before a reload) are laid over what the server has.
-        const loaded: WorkspaceAnnotation[] = applyPending(json.annotations || [], pending, { type: 'notebook_page', id: pageId })
-        // Keep anything written while the page was still loading instead of
+        // Keep anything written while the page was loading instead of
         // wiping it from view.
         setAnnotations((prev) => [...loaded, ...prev.filter((a) => a.target_id === pageId && !loaded.some((l) => l.id === a.id))])
       })
+      .catch(() => {})
       .finally(() => {
-        if (!stale) setPageLoading(false)
+        if (stale) return
+        setPageLoading(false)
+        // Ready the pages either side, so the next swipe is instant too.
+        for (const p of [pages[pageIndex - 1], pages[pageIndex + 1]]) {
+          if (!p || pageCache.current.has(p.id)) continue
+          loadPageAnnotations(p.id)
+            .then(({ list, fromServer }) => {
+              if (fromServer && !pageCache.current.has(p.id)) pageCache.current.set(p.id, list)
+            })
+            .catch(() => {})
+          const bg = (p.content as NotebookPageContent | null)?.background
+          if (bg?.storageKey)
+            signedUrlFor(bg.storageKey).then((u) => {
+              if (u) new Image().src = u // the photo of a photo page, decoded ahead
+            })
+        }
       })
     return () => {
       stale = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.id, userId])
+
+  // The current page's annotations, as they change, are its cached copy.
+  useEffect(() => {
+    if (!currentPage || annotations === switchedFrom.current) return
+    if (annotations.some((a) => a.target_id !== currentPage.id)) return
+    if (pageLoading && annotations.length === 0) return
+    pageCache.current.set(currentPage.id, annotations)
+  }, [annotations, currentPage, pageLoading])
 
   useEffect(() => {
     if (!currentPage || !notebook) return
@@ -266,20 +318,23 @@ export default function WorkspaceNotebookPageRoute() {
   // reconciling position shifts client-side — the pages list per notebook
   // is realistically dozens of rows, not worth the bug surface of hand
   // rolling that logic in two places (server + client).
-  const handleAddPage = async () => {
-    if (!currentPage) return
+  // New page with the chosen format, template and paper (see NewPageMenu);
+  // "page from a photo" makes the uploaded photo the page itself.
+  const handleAddPage = async (opts: NewPageOptions, background?: NotebookPageBackground): Promise<boolean> => {
+    if (!currentPage) return false
     const res = await fetch(`/api/workspace/notebooks/${params.id}/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ after_position: currentPage.position, template: currentPage.template, format: (currentPage.content as any)?.format, paper_color: (currentPage.content as any)?.paperColor }),
-    })
+      body: JSON.stringify({ after_position: currentPage.position, template: opts.template, format: opts.format, paper_color: opts.paperColor, ...(background ? { background } : {}) }),
+    }).catch(() => null)
+    if (!res?.ok) return false
     const json = await res.json()
-    if (!res.ok) return
     const pagesRes = await fetch(`/api/workspace/notebooks/${params.id}`)
     const pagesJson = await pagesRes.json()
     const freshPages: WorkspaceNotebookPage[] = pagesJson.pages || []
     setPages(freshPages)
     setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === json.page.id)))
+    return true
   }
 
   const handleDuplicatePage = async () => {
@@ -296,6 +351,27 @@ export default function WorkspaceNotebookPageRoute() {
     const freshPages: WorkspaceNotebookPage[] = pagesJson.pages || []
     setPages(freshPages)
     setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === json.page.id)))
+  }
+
+  // Thumbnails panel: drag to reorder. Shown at once, then saved; if saving
+  // fails the order is read back from the server.
+  const handleReorderPages = async (order: string[]) => {
+    const byId = new Map(pages.map((p) => [p.id, p]))
+    if (order.length !== pages.length || !order.every((id) => byId.has(id))) return
+    const openId = currentPage?.id
+    setPages(order.map((id, position) => ({ ...byId.get(id)!, position })))
+    if (openId) setPageIndex(order.indexOf(openId))
+    const res = await fetch(`/api/workspace/notebooks/${params.id}/pages`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order }),
+    }).catch(() => null)
+    if (res?.ok) return
+    const fresh = await fetch(`/api/workspace/notebooks/${params.id}`).then((r) => r.json()).catch(() => null)
+    const freshPages: WorkspaceNotebookPage[] = fresh?.pages || []
+    if (!freshPages.length) return
+    setPages(freshPages)
+    if (openId) setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === openId)))
   }
 
   const handleDeletePage = async () => {
@@ -381,6 +457,10 @@ export default function WorkspaceNotebookPageRoute() {
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
             onDeletePage={handleDeletePage}
+            notebookId={notebook.id}
+            pages={pages}
+            onGoToPage={(id) => setPageIndex(Math.max(0, pages.findIndex((p) => p.id === id)))}
+            onReorderPages={handleReorderPages}
           />
         )}
       </div>
