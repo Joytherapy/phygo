@@ -66,7 +66,7 @@ export type NotebookCreatableAnnotation =
 // column, so the old cap was leaving real screen space unused; the page
 // area scrolls vertically as needed on shorter screens, same as before.
 const MAX_PAPER_WIDTH = 1000
-const MIN_ZOOM = 1
+const MIN_ZOOM = 0.5 // pinch out to see the whole page small
 const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
@@ -304,7 +304,7 @@ export default function NotebookPageView({
       pinch = null
       endPinch()
       let z = zoomRef.current
-      if (z < 1.05) {
+      if (Math.abs(z - 1) < 0.05) {
         z = 1
         const box = zoomBoxRef.current
         const paper = paperWrapRef.current

@@ -244,3 +244,30 @@ test('more colours: palette and custom colour draw in that colour', { skip }, as
     await ctx.close();
   }
 });
+
+test('notebook: pinch in below full width to see the whole page, pinch back', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 1024 }, locale: 'it-IT', reducedMotion: 'reduce', hasTouch: true });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}?page=${PAGE}`);
+    await page.locator('svg[preserveAspectRatio="none"]').first().waitFor({ timeout: 30000 });
+    await page.waitForTimeout(500);
+    const cdp = await ctx.newCDPSession(page);
+    const pinch = async (cx, cy, d0, d1) => {
+      const pts = (d) => [{ x: cx - d / 2, y: cy, id: 1 }, { x: cx + d / 2, y: cy, id: 2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pts(d0) });
+      for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pts(d0 + ((d1 - d0) * i) / 10) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const w = () => page.locator('svg[preserveAspectRatio="none"]').first().boundingBox().then((b) => b.width);
+    const w0 = await w();
+    await pinch(683, 500, 300, 150);
+    await until(async () => Math.abs((await w()) - w0 * 0.5) < 3, 'half size');
+    await pinch(683, 400, 150, 300);
+    await until(async () => Math.abs((await w()) - w0) < 3, 'back to full width');
+  } finally {
+    await ctx.close();
+  }
+});
