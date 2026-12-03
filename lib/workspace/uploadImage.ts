@@ -39,3 +39,34 @@ export function readImageDimensions(file: Blob): Promise<{ width: number; height
     img.src = url
   })
 }
+
+/**
+ * A photo made at most `maxSide` px on its long side (a JPEG), for photos
+ * that become a whole page: a phone photo is 4000+ px and several MB, more
+ * than a page needs. Smaller images are returned as they are. The browser
+ * applies the photo's EXIF orientation when drawing it.
+ */
+export async function downscaleImage(file: File, maxSide = 2800): Promise<{ blob: Blob; ext: string; width: number; height: number }> {
+  const { width, height } = await readImageDimensions(file)
+  const k = maxSide / Math.max(width, height)
+  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase()
+  if (k >= 1 || width <= 1) return { blob: file, ext, width, height }
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const c = document.createElement('canvas')
+    c.width = Math.round(width * k)
+    c.height = Math.round(height * k)
+    const g = c.getContext('2d')
+    if (!g) return { blob: file, ext, width, height }
+    g.drawImage(img, 0, 0, c.width, c.height)
+    const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.9))
+    return blob ? { blob, ext: 'jpg', width: c.width, height: c.height } : { blob: file, ext, width, height }
+  } catch {
+    return { blob: file, ext, width, height }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}

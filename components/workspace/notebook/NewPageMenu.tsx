@@ -3,14 +3,14 @@
 // "New page" (as in GoodNotes): the + in the notebook header opens a small
 // panel to pick the page's format, template and paper colour (starting from
 // the current page's), then add it, or make a page from a photo, taken now
-// or picked from the library: the photo fills the new page.
+// or picked from the library: the photo IS the new page (its shape, edge to
+// edge, no paper around it), as in GoodNotes.
 
 import { useEffect, useRef, useState } from 'react'
 import { Camera, Loader2, Plus, Upload } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
-import { NOTEBOOK_PAGE_COLORS, type ImageAnnotationData, type NotebookPageFormat, type NotebookPageTemplate } from '@/lib/workspace/types'
-import { readImageDimensions, uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
-import { photoPagePlacement } from '@/lib/workspace/photoPage'
+import { NOTEBOOK_PAGE_COLORS, type NotebookPageBackground, type NotebookPageFormat, type NotebookPageTemplate } from '@/lib/workspace/types'
+import { downscaleImage, uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
 
 export type NewPageOptions = { template: NotebookPageTemplate; format: NotebookPageFormat; paperColor: string }
 
@@ -24,8 +24,8 @@ export default function NewPageMenu({
   templateStyle,
 }: {
   current: NewPageOptions
-  /** Adds the page (with the photo on it, when given); false on failure. */
-  onAdd: (opts: NewPageOptions, image?: ImageAnnotationData) => Promise<boolean>
+  /** Adds the page (a photo page, when `background` is given); false on failure. */
+  onAdd: (opts: NewPageOptions, background?: NotebookPageBackground) => Promise<boolean>
   /** The template's look on a small swatch (see templateBackground). */
   templateStyle: (t: NotebookPageTemplate, paperColor: string) => React.CSSProperties
 }) {
@@ -55,9 +55,9 @@ export default function NewPageMenu({
     setOpen((v) => !v)
   }
 
-  const add = async (image?: ImageAnnotationData) => {
+  const add = async (background?: NotebookPageBackground) => {
     setBusy(true)
-    const ok = await onAdd(image ? { ...opts, template: 'blank' } : opts, image).catch(() => false)
+    const ok = await onAdd(background ? { ...opts, template: 'blank' } : opts, background).catch(() => false)
     setBusy(false)
     if (ok) setOpen(false)
     else setError(ui.notebook.addPageFailed)
@@ -68,13 +68,13 @@ export default function NewPageMenu({
     if (!file.type.startsWith('image/')) return setError(ui.annotate.imageOnly)
     if (file.size > MAX_FILE_BYTES) return setError(ui.annotate.fileTooLarge.replace('{max}', String(MAX_FILE_BYTES / 1024 / 1024)))
     setBusy(true)
-    const dims = await readImageDimensions(file)
-    const up = await uploadWorkspaceImage(file, file.name.split('.').pop() || 'jpg')
+    const photo = await downscaleImage(file)
+    const up = await uploadWorkspaceImage(photo.blob, photo.ext)
     if ('error' in up) {
       setBusy(false)
       return setError(up.error === 'session' ? ui.annotate.sessionExpired : up.error.message || ui.notebook.addPageFailed)
     }
-    await add({ storageKey: up.storageKey, naturalWidth: dims.width, naturalHeight: dims.height, ...photoPagePlacement(opts.format, dims.width, dims.height) })
+    await add({ storageKey: up.storageKey, naturalWidth: photo.width, naturalHeight: photo.height })
   }
 
   const formatLabel = (f: NotebookPageFormat) => (f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare)

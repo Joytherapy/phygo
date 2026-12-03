@@ -14,16 +14,18 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
+import { useSignedUrl } from '@/lib/workspace/signedUrl'
 import {
-  NOTEBOOK_PAGE_FORMATS,
-  type NotebookPageFormat,
+  notebookPageRatio,
+  type ImageAnnotationData,
+  type NotebookPageContent,
   type ShapeAnnotationData,
   type StrokeData,
   type WorkspaceAnnotation,
   type WorkspaceNotebookPage,
 } from '@/lib/workspace/types'
 
-type Ink = { type: 'stroke' | 'shape'; data: StrokeData | ShapeAnnotationData }
+type Ink = { type: 'stroke' | 'shape' | 'image'; data: StrokeData | ShapeAnnotationData | ImageAnnotationData }
 
 const THUMB_W = 132
 const HOLD_MS = 250 // press and hold this long to lift a page (touch)
@@ -44,16 +46,41 @@ export function movePage(order: string[], id: string, overId: string): string[] 
   return next
 }
 
+/** A photo in a thumbnail: the page's own photo (a photo page), or an image
+ *  placed on the page, with its crop and rotation (see ImageAnnotationLayer). */
+function ThumbImage({ d, w, h, full }: { d: ImageAnnotationData; w: number; h: number; full?: boolean }) {
+  const url = useSignedUrl(d.storageKey)
+  if (!url) return null
+  if (full) return <image href={url} x={0} y={0} width={w} height={h} preserveAspectRatio="none" data-thumb-background />
+  const c = d.crop ?? { l: 0, t: 0, r: 0, b: 0 }
+  const nw = d.naturalWidth || 1
+  const nh = d.naturalHeight || 1
+  const iw = d.width * w
+  const ih = (iw * nh * (1 - c.t - c.b)) / (nw * (1 - c.l - c.r))
+  const x = d.x * w
+  const y = d.y * h
+  return (
+    <g transform={d.rotation ? `rotate(${d.rotation} ${x + iw / 2} ${y + ih / 2})` : undefined}>
+      <svg x={x} y={y} width={iw} height={ih} viewBox={`${c.l * nw} ${c.t * nh} ${(1 - c.l - c.r) * nw} ${(1 - c.t - c.b) * nh}`} preserveAspectRatio="none" data-thumb-image>
+        <image href={url} width={nw} height={nh} preserveAspectRatio="none" />
+      </svg>
+    </g>
+  )
+}
+
 // Memoized: the list re-renders while a page is dragged, the drawings do not.
 const Thumb = memo(function Thumb({ page, ink }: { page: WorkspaceNotebookPage; ink: Ink[] }) {
-  const content = (page.content || {}) as { format?: NotebookPageFormat; paperColor?: string }
-  const ratio = NOTEBOOK_PAGE_FORMATS[content.format || 'a4'].ratio
+  const content = (page.content || {}) as NotebookPageContent
   const w = THUMB_W
-  const h = Math.round(w / ratio)
+  const h = Math.round(w / notebookPageRatio(content))
   const k = w / PAPER_REF_W
+  const bg = content.background
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block rounded-md" style={{ backgroundColor: content.paperColor || '#FFFFFF' }} aria-hidden>
+      {bg && <ThumbImage d={{ ...bg, x: 0, y: 0, width: 1 }} w={w} h={h} full />}
+      {ink.map((a, i) => (a.type === 'image' ? <ThumbImage key={i} d={a.data as ImageAnnotationData} w={w} h={h} /> : null))}
       {ink.map((a, i) => {
+        if (a.type === 'image') return null
         if (a.type === 'stroke') {
           const d = a.data as StrokeData
           if (!d.points?.length) return null
@@ -386,7 +413,7 @@ export default function PageThumbnails({
   const currentInk: Ink[] = useMemo(
     () =>
       currentAnnotations
-        .filter((a) => a.type === 'stroke' || a.type === 'shape')
+        .filter((a) => a.type === 'stroke' || a.type === 'shape' || a.type === 'image')
         .map((a) => ({ type: a.type as Ink['type'], data: a.data as Ink['data'] })),
     [currentAnnotations]
   )

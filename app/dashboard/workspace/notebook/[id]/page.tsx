@@ -13,7 +13,7 @@ import { useAskContextLabel } from '@/contexts/AskContext'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
 import type {
-  ImageAnnotationData,
+  NotebookPageBackground,
   NotebookPageFormat,
   NotebookPageTemplate,
   TextAnnotationData,
@@ -272,19 +272,16 @@ export default function WorkspaceNotebookPageRoute() {
   // is realistically dozens of rows, not worth the bug surface of hand
   // rolling that logic in two places (server + client).
   // New page with the chosen format, template and paper (see NewPageMenu);
-  // "page from a photo" also puts the photo on it, through the save queue
-  // (so it shows at once when the page opens, even before it reaches the
-  // server).
-  const handleAddPage = async (opts: NewPageOptions, image?: ImageAnnotationData): Promise<boolean> => {
+  // "page from a photo" makes the uploaded photo the page itself.
+  const handleAddPage = async (opts: NewPageOptions, background?: NotebookPageBackground): Promise<boolean> => {
     if (!currentPage) return false
     const res = await fetch(`/api/workspace/notebooks/${params.id}/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ after_position: currentPage.position, template: opts.template, format: opts.format, paper_color: opts.paperColor }),
+      body: JSON.stringify({ after_position: currentPage.position, template: opts.template, format: opts.format, paper_color: opts.paperColor, ...(background ? { background } : {}) }),
     }).catch(() => null)
     if (!res?.ok) return false
     const json = await res.json()
-    if (image) queueCreate(newRow({ type: 'image', data: image }, json.page.id))
     const pagesRes = await fetch(`/api/workspace/notebooks/${params.id}`)
     const pagesJson = await pagesRes.json()
     const freshPages: WorkspaceNotebookPage[] = pagesJson.pages || []

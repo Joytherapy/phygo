@@ -2,8 +2,9 @@
 // (Playwright) against the fake Supabase, synthetic data only:
 //   - "Nuova pagina" opens a panel: format, template and paper colour are
 //     saved on the new page, which opens at that format;
-//   - "Pagina da foto": the picked photo is uploaded and fills a new page
-//     (whole photo, centred), saved as an image on that page;
+//   - "Pagina da foto": the picked photo is uploaded and IS the new page
+//     (the page takes its shape, edge to edge, no paper around it), and the
+//     page thumbnail shows it; thumbnails also show photos placed on a page;
 //   - "Altri colori": a palette colour and a custom colour draw in that
 //     colour, and the colour in use shows among the quick swatches;
 //   - the grid's spacing is a share of the paper's width (same squares
@@ -132,7 +133,7 @@ test('new page: format, template and paper colour', { skip }, async () => {
   }
 });
 
-test('page from a photo: uploaded, fills a new page', { skip }, async () => {
+test('page from a photo: the photo is the page, and the thumbnail shows it', { skip }, async () => {
   const { ctx, page } = await open();
   try {
     // A synthetic 300 x 600 photo.
@@ -145,25 +146,68 @@ test('page from a photo: uploaded, fills a new page', { skip }, async () => {
       g.fillRect(0, 0, 300, 600);
       return c.toDataURL('image/png').split(',')[1];
     });
-    const before = pages().length;
     const known = new Set(pages().map((p) => p.id));
+    const annsBefore = fake.state.tables.workspace_annotations.length;
     await page.getByRole('button', { name: 'Nuova pagina' }).click();
     const menu = page.locator('[data-new-page-menu]');
-    await menu.locator('[data-new-page-format="a4"]').click();
     await menu.locator('[data-new-page-library]').setInputFiles({ name: 'foto.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') });
-    await until(() => pages().length === before + 1, 'page added');
+    await until(() => pages().some((p) => !known.has(p.id)), 'page added');
     const added = pages().find((p) => !known.has(p.id));
     assert.equal(added.template, 'blank', 'a photo page has no ruling');
-    await until(() => fake.state.tables.workspace_annotations.some((a) => a.target_id === added.id && a.type === 'image'), 'photo saved on the new page');
-    const img = parse(fake.state.tables.workspace_annotations.find((a) => a.target_id === added.id));
-    assert.equal(img.naturalWidth, 300);
-    assert.equal(img.naturalHeight, 600);
-    assert.ok(fake.state.storage.objects.has(`workspace-files/${img.storageKey}`), 'photo uploaded');
-    // Fills the page height (tall photo on A4), centred across.
+    const bg = added.content.background;
+    assert.ok(bg, 'the photo is the page background');
+    assert.equal(bg.naturalWidth, 300);
+    assert.equal(bg.naturalHeight, 600);
+    assert.ok(bg.storageKey.startsWith(`${U.id}/`));
+    assert.ok(fake.state.storage.objects.has(`workspace-files/${bg.storageKey}`), 'photo uploaded');
+    assert.equal(fake.state.tables.workspace_annotations.length, annsBefore, 'not an image annotation');
+
+    // On screen: the page has the photo's shape, the photo edge to edge.
+    const photo = page.locator('[data-page-photo]');
+    await photo.waitFor({ timeout: 10000 });
+    await page.waitForTimeout(300);
     const s = await paperStyle(page);
-    const el = await page.locator(`[data-image-id]`).first().boundingBox();
-    near(el.height, s.h * (1 - (2 * 0.04 * s.w) / s.h), 3, 'photo fills the page height');
-    near(el.x + el.width / 2 - (await page.locator('svg[preserveAspectRatio="none"]').first().boundingBox()).x, s.w / 2, 3, 'centred');
+    near(s.w / s.h, 0.5, 0.005, 'page shaped like the photo');
+    const pb = await photo.boundingBox();
+    const sv = await page.locator('svg[preserveAspectRatio="none"]').first().boundingBox();
+    near(pb.width, sv.width, 1, 'photo width = page');
+    near(pb.height, sv.height, 1, 'photo height = page');
+    near(pb.x, sv.x, 1, 'no margin left');
+    near(pb.y, sv.y, 1, 'no margin top');
+    assert.equal(s.image, 'none', 'no ruling over the photo');
+
+    // The thumbnail shows the photo, page-shaped.
+    await page.getByRole('button', { name: 'Pagine' }).click();
+    const thumb = page.locator(`[data-thumb-id="${added.id}"] svg`);
+    await thumb.locator('[data-thumb-background]').waitFor({ state: 'attached', timeout: 10000 });
+    const tb = await thumb.boundingBox();
+    near(tb.width / tb.height, 0.5, 0.02, 'thumbnail shaped like the photo');
+
+    // The server refuses a photo outside the caller's own folder.
+    const res = await page.evaluate(async (nb) => {
+      const r = await fetch(`/api/workspace/notebooks/${nb}/pages`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ background: { storageKey: 'someone-else/x.jpg', naturalWidth: 10, naturalHeight: 10 } }) });
+      return r.status;
+    }, NB);
+    assert.equal(res, 400);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('thumbnails show photos placed on a page', { skip }, async () => {
+  const id = '8f300000-0000-4000-8000-000000000099';
+  fake.state.tables.workspace_annotations.push({ id, owner_id: U.id, target_type: 'notebook_page', target_id: PAGE, page_number: null, type: 'image', data: { storageKey: `${U.id}/foto2.png`, naturalWidth: 400, naturalHeight: 200, x: 0.1, y: 0.1, width: 0.5 }, created_at: T, updated_at: T, deleted_at: null });
+  fake.state.storage.objects.set(`workspace-files/${U.id}/foto2.png`, { size: 1, contentType: 'image/png' });
+  const { ctx, page } = await open();
+  try {
+    await page.getByRole('button', { name: 'Pagine' }).click();
+    const img = page.locator(`[data-thumb-id="${PAGE}"] [data-thumb-image]`);
+    await img.waitFor({ state: 'attached', timeout: 10000 });
+    const tb = await page.locator(`[data-thumb-id="${PAGE}"] svg`).first().boundingBox();
+    const ib = await img.boundingBox();
+    near(ib.x - tb.x, 0.1 * tb.width, 1.5, 'placed where it is on the page');
+    near(ib.width, 0.5 * tb.width, 1.5, 'its size');
+    near(ib.height, ib.width / 2, 1.5, 'its shape');
   } finally {
     await ctx.close();
   }

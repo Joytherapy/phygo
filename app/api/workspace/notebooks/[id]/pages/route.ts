@@ -7,6 +7,8 @@ const VALID_FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 
 // POST /api/workspace/notebooks/:id/pages
 //   { after_position?, template?, format?, paper_color? }               -> new blank page
+//   { ..., background: { storageKey, naturalWidth, naturalHeight } }   -> page from a photo
+//      (the photo, already uploaded under the caller's own folder, is the page)
 //   { duplicate_from_page_id }                                          -> copy of an existing page
 // Either shape appends a page right after `after_position` (or at the end
 // when omitted) — this is both "add page" and "duplicate page" from the
@@ -46,6 +48,15 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const format: NotebookPageFormat = VALID_FORMATS.includes(body.format) ? body.format : 'a4'
     const paperColor = typeof body.paper_color === 'string' ? body.paper_color : '#FFFFFF'
     content = { format, paperColor }
+    if (body.background !== undefined) {
+      const bg = body.background
+      const okDim = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 20000
+      if (!bg || typeof bg.storageKey !== 'string' || !bg.storageKey.startsWith(`${user.id}/`) || bg.storageKey.includes('..') || !okDim(bg.naturalWidth) || !okDim(bg.naturalHeight)) {
+        return NextResponse.json({ error: 'invalid background' }, { status: 400 })
+      }
+      template = 'blank'
+      content = { ...content, background: { storageKey: bg.storageKey, naturalWidth: bg.naturalWidth, naturalHeight: bg.naturalHeight } }
+    }
   }
 
   // Pages after the insertion point shift down by one position so the new

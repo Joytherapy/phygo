@@ -75,6 +75,19 @@ export const PEN_COLORS_ON_DARK = ['#F8FAFC', '#67E8F9', '#93C5FD', '#C4B5FD', '
 export type NotebookPageContent = {
   format?: NotebookPageFormat
   paperColor?: string
+  /** "Page from a photo" (as in GoodNotes): the photo IS the page. The page
+   *  takes the photo's shape, the photo fills it edge to edge, under the
+   *  ink, and it is not an annotation (it can't be moved or erased). */
+  background?: NotebookPageBackground
+}
+
+export type NotebookPageBackground = { storageKey: string; naturalWidth: number; naturalHeight: number }
+
+/** Width / height of a notebook page: the photo's for a photo page, else its format's. */
+export function notebookPageRatio(content: NotebookPageContent | null | undefined): number {
+  const bg = content?.background
+  if (bg && bg.naturalWidth > 0 && bg.naturalHeight > 0) return bg.naturalWidth / bg.naturalHeight
+  return NOTEBOOK_PAGE_FORMATS[content?.format || 'a4']?.ratio ?? NOTEBOOK_PAGE_FORMATS.a4.ratio
 }
 
 export type WorkspaceNotebookPage = {

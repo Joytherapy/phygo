@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
-  NOTEBOOK_PAGE_FORMATS,
+  notebookPageRatio,
   PEN_COLORS,
   PEN_COLORS_ON_DARK,
   TEXT_COLORS,
@@ -35,6 +35,8 @@ import {
   isDarkColor,
   type AnnotationTool,
   type ImageAnnotationData,
+  type NotebookPageBackground,
+  type NotebookPageContent,
   type NotebookPageFormat,
   type NotebookPageTemplate,
   type ShapeAnnotationData,
@@ -51,6 +53,7 @@ import ImageAnnotationLayer from '../pdf/ImageAnnotationLayer'
 import NoteSelectionPopup from './NoteSelectionPopup'
 import PageThumbnails from './PageThumbnails'
 import NewPageMenu, { type NewPageOptions } from './NewPageMenu'
+import { useSignedUrl } from '@/lib/workspace/signedUrl'
 
 export type NotebookCreatableAnnotation =
   | { type: 'stroke'; data: StrokeData }
@@ -142,7 +145,7 @@ export default function NotebookPageView({
   onRedo: () => void
   onPrevPage: () => void
   onNextPage: () => void
-  onAddPage: (opts: NewPageOptions, image?: ImageAnnotationData) => Promise<boolean>
+  onAddPage: (opts: NewPageOptions, background?: NotebookPageBackground) => Promise<boolean>
   onDuplicatePage: () => void
   onDeletePage: () => void
   notebookId: string
@@ -152,7 +155,9 @@ export default function NotebookPageView({
   onReorderPages: (order: string[]) => void
 }) {
   const ui = useWorkspaceUi()
-  const content = (page.content || {}) as { format?: NotebookPageFormat; paperColor?: string }
+  const content = (page.content || {}) as NotebookPageContent
+  const photoBg = content.background // a page from a photo: the photo is the page
+  const photoUrl = useSignedUrl(photoBg?.storageKey)
   const format: NotebookPageFormat = content.format || 'a4'
   const paperColor = content.paperColor || '#FFFFFF'
   const paperIsDark = isDarkColor(paperColor)
@@ -248,7 +253,7 @@ export default function NotebookPageView({
   // so it overflowed sideways by 32px: a palm could pan it left/right while
   // writing (the page "jumped") and the left edge was clipped.
   const paperWidth = Math.min(Math.max((containerWidth || 632) - 32, 200), MAX_PAPER_WIDTH)
-  const paperHeight = paperWidth / NOTEBOOK_PAGE_FORMATS[format].ratio
+  const paperHeight = paperWidth / notebookPageRatio(content)
 
   // Two-finger pinch zooms the paper (GoodNotes-style), around the point
   // between the fingers; moving both fingers pans at the same time. While
@@ -434,9 +439,10 @@ export default function NotebookPageView({
           <div className="relative" ref={settingsRef}>
             <button
               onClick={() => setSettingsOpen((v) => !v)}
+              disabled={!!photoBg} // a photo page has no format, paper or ruling to pick
               aria-label={ui.notebook.pageSettings}
               title={ui.notebook.pageSettings}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors disabled:opacity-30 ${
                 settingsOpen ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
               }`}
             >
@@ -571,12 +577,23 @@ export default function NotebookPageView({
             transform: zoom !== 1 ? `scale(${zoom})` : undefined,
             transformOrigin: '0 0',
             backgroundColor: paperColor,
-            ...templateBackground(page.template, paperColor, paperWidth),
+            ...(photoBg ? {} : templateBackground(page.template, paperColor, paperWidth)),
             userSelect: 'none',
             WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
           }}
         >
+          {photoBg && photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={photoUrl}
+              alt=""
+              draggable={false}
+              data-page-photo
+              className="pointer-events-none absolute inset-0 h-full w-full select-none"
+              style={{ WebkitTouchCallout: 'none' }}
+            />
+          )}
           {/* Under the ink: the Pencil writes on top of an image. */}
           <ImageAnnotationLayer
             annotations={imageAnnotations}

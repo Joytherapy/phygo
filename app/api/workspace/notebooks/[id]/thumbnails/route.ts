@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser, requireWorkspaceNotebookAccess } from '@/lib/workspace/authServer'
-import type { ShapeAnnotationData, StrokeData } from '@/lib/workspace/types'
+import type { ImageAnnotationData, ShapeAnnotationData, StrokeData } from '@/lib/workspace/types'
 
 // GET /api/workspace/notebooks/:id/thumbnails
-//   -> { pages: { [pageId]: Array<{ type: 'stroke' | 'shape', data }> } }
+//   -> { pages: { [pageId]: Array<{ type: 'stroke' | 'shape' | 'image', data }> } }
 //
 // The ink of every page of one notebook, in one request, for the page
 // thumbnails panel. Strokes are thinned to at most MAX_POINTS points (a
 // thumbnail is a few hundred pixels wide) and pressure is dropped, so a
-// notebook of dozens of written pages stays a small response. Text boxes and
-// images are not drawn in thumbnails.
+// notebook of dozens of written pages stays a small response. Images are
+// included (where they sit; the thumbnail signs their URL itself); text
+// boxes are not drawn in thumbnails.
 const MAX_POINTS = 32
 
 function thin(points: StrokeData['points']): Array<[number, number]> {
@@ -36,7 +37,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     .eq('notebook_id', params.id)
   if (pagesError) return NextResponse.json({ error: pagesError.message }, { status: 500 })
 
-  const out: Record<string, Array<{ type: 'stroke' | 'shape'; data: unknown }>> = {}
+  const out: Record<string, Array<{ type: 'stroke' | 'shape' | 'image'; data: unknown }>> = {}
   const ids = (pages || []).map((p) => p.id as string)
   for (const id of ids) out[id] = []
   if (!ids.length) return NextResponse.json({ pages: out })
@@ -47,7 +48,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     .eq('owner_id', user.id)
     .eq('target_type', 'notebook_page')
     .in('target_id', ids)
-    .in('type', ['stroke', 'shape'])
+    .in('type', ['stroke', 'shape', 'image'])
     .is('deleted_at', null)
     .order('created_at', { ascending: true })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -59,6 +60,11 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       const d = row.data as StrokeData
       if (!d?.points?.length) continue
       list.push({ type: 'stroke', data: { tool: d.tool, color: d.color, width: d.width, points: thin(d.points) } })
+    } else if (row.type === 'image') {
+      const d = row.data as ImageAnnotationData
+      if (!d?.storageKey) continue
+      const { storageKey, naturalWidth, naturalHeight, x, y, width, crop, rotation } = d
+      list.push({ type: 'image', data: { storageKey, naturalWidth, naturalHeight, x, y, width, crop, rotation } })
     } else {
       list.push({ type: 'shape', data: row.data as ShapeAnnotationData })
     }
