@@ -33,6 +33,7 @@ const MOVE_SLOP = 12 // px a finger may wander during the hold
 const EDGE = 64 // px from the list's top or bottom where it scrolls by itself
 const MAX_SCROLL = 16 // px per frame at the very edge
 const GLIDE = 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
+const NO_INK: Ink[] = []
 const PAPER_REF_W = 800 // ink widths are in on-screen px of a page about this wide
 
 /** A photo in a thumbnail: the page's own photo (a photo page), or an image
@@ -57,48 +58,72 @@ function ThumbImage({ d, w, h, full }: { d: ImageAnnotationData; w: number; h: n
   )
 }
 
+/** The ink of a page as one SVG image (a data URL): the browser decodes it
+ *  once into a bitmap, so a thumbnail that moves (a lifted page, the pages
+ *  making way) is a picture sliding on the GPU, not hundreds of lines drawn
+ *  again every frame. That is what makes dragging smooth on iPad. */
+function inkImage(ink: Ink[], w: number, h: number): string | null {
+  const k = w / PAPER_REF_W
+  const parts: string[] = []
+  const n = (v: number) => (Math.round(v * 10) / 10).toString()
+  const attr = (v: string) => v.replace(/[^#a-zA-Z0-9(),.% -]/g, '')
+  for (const a of ink) {
+    if (a.type === 'image') continue
+    if (a.type === 'stroke') {
+      const d = a.data as StrokeData
+      if (!d.points?.length) continue
+      let pts = d.points.map((p) => `${n(p[0] * w)},${n(p[1] * h)}`).join(' ')
+      if (d.points.length === 1) pts = `${pts} ${pts}`
+      const marker = d.tool === 'highlighter'
+      const sw = Math.max(marker ? 2 : 0.6, d.width * k * (marker ? 1 : 1.3))
+      parts.push(`<polyline points="${pts}" fill="none" stroke="${attr(d.color)}" stroke-opacity="${marker ? 0.5 : 1}" stroke-width="${n(sw)}" stroke-linecap="round" stroke-linejoin="round"/>`)
+      continue
+    }
+    const d = a.data as ShapeAnnotationData
+    const common = `stroke="${attr(d.color)}" stroke-width="${n(Math.max(0.6, d.width * k))}" fill="none"`
+    const x1 = d.x1 * w
+    const y1 = d.y1 * h
+    const x2 = d.x2 * w
+    const y2 = d.y2 * h
+    if (d.kind === 'line') parts.push(`<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" ${common}/>`)
+    else if (d.kind === 'rect') parts.push(`<rect x="${n(Math.min(x1, x2))}" y="${n(Math.min(y1, y2))}" width="${n(Math.abs(x2 - x1))}" height="${n(Math.abs(y2 - y1))}" ${common}/>`)
+    else parts.push(`<ellipse cx="${n((x1 + x2) / 2)}" cy="${n((y1 + y2) / 2)}" rx="${n(Math.abs(x2 - x1) / 2)}" ry="${n(Math.abs(y2 - y1) / 2)}" ${common}/>`)
+  }
+  if (!parts.length) return null
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts.join('')}</svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+// The same page's picture is reused (the lifted copy shows at once).
+const inkImages = new WeakMap<Ink[], Map<string, string | null>>()
+function cachedInkImage(ink: Ink[], w: number, h: number) {
+  let m = inkImages.get(ink)
+  if (!m) inkImages.set(ink, (m = new Map()))
+  const key = `${w}x${h}`
+  if (!m.has(key)) m.set(key, inkImage(ink, w, h))
+  return m.get(key)!
+}
+
 // Memoized: the list re-renders while a page is dragged, the drawings do not.
 const Thumb = memo(function Thumb({ page, ink }: { page: WorkspaceNotebookPage; ink: Ink[] }) {
   const content = (page.content || {}) as NotebookPageContent
   const w = THUMB_W
   const h = Math.round(w / notebookPageRatio(content))
-  const k = w / PAPER_REF_W
   const bg = content.background
+  const images = ink.filter((a) => a.type === 'image')
+  const src = useMemo(() => cachedInkImage(ink, w, h), [ink, w, h])
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block rounded-md" style={{ backgroundColor: content.paperColor || '#FFFFFF' }} aria-hidden>
-      {bg && <ThumbImage d={{ ...bg, x: 0, y: 0, width: 1 }} w={w} h={h} full />}
-      {ink.map((a, i) => (a.type === 'image' ? <ThumbImage key={i} d={a.data as ImageAnnotationData} w={w} h={h} /> : null))}
-      {ink.map((a, i) => {
-        if (a.type === 'image') return null
-        if (a.type === 'stroke') {
-          const d = a.data as StrokeData
-          if (!d.points?.length) return null
-          const pts = d.points.map((p) => `${(p[0] * w).toFixed(1)},${(p[1] * h).toFixed(1)}`).join(' ')
-          const marker = d.tool === 'highlighter'
-          return (
-            <polyline
-              key={i}
-              points={d.points.length === 1 ? `${pts} ${pts}` : pts}
-              fill="none"
-              stroke={d.color}
-              strokeOpacity={marker ? 0.5 : 1}
-              strokeWidth={Math.max(marker ? 2 : 0.6, d.width * k * (marker ? 1 : 1.3))}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )
-        }
-        const d = a.data as ShapeAnnotationData
-        const common = { stroke: d.color, strokeWidth: Math.max(0.6, d.width * k), fill: 'none' }
-        const x1 = d.x1 * w
-        const y1 = d.y1 * h
-        const x2 = d.x2 * w
-        const y2 = d.y2 * h
-        if (d.kind === 'line') return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} {...common} />
-        if (d.kind === 'rect') return <rect key={i} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.abs(x2 - x1)} height={Math.abs(y2 - y1)} {...common} />
-        return <ellipse key={i} cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={Math.abs(x2 - x1) / 2} ry={Math.abs(y2 - y1) / 2} {...common} />
-      })}
-    </svg>
+    <div className="relative block overflow-hidden rounded-md" style={{ width: w, height: h, backgroundColor: content.paperColor || '#FFFFFF' }} aria-hidden data-thumb-paper>
+      {(bg || images.length > 0) && (
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="absolute inset-0">
+          {bg && <ThumbImage d={{ ...bg, x: 0, y: 0, width: 1 }} w={w} h={h} full />}
+          {images.map((a, i) => (
+            <ThumbImage key={i} d={a.data as ImageAnnotationData} w={w} h={h} />
+          ))}
+        </svg>
+      )}
+      {src && <img src={src} alt="" width={w} height={h} draggable={false} decoding="async" className="absolute inset-0 pointer-events-none" data-thumb-ink />}
+    </div>
   )
 })
 
@@ -181,6 +206,13 @@ export default function PageThumbnails({
     slots: Array<{ id: string; el: HTMLElement; top: number; h: number }>
     /** The lifted page's slot now (index in `slots`). */
     to: number
+    /** The list's box, taken once when the page is lifted (reading it on
+     *  every frame forced the browser to lay the page out again). */
+    rect: DOMRect | null
+    /** A finger or the Pencil moved since the last frame. */
+    dirty: boolean
+    /** The Apple Pencil: lifts as soon as it moves, no hold (as the mouse). */
+    stylus: boolean
   }
   const pressRef = useRef<Press | null>(null)
   const onReorderRef = useRef(onReorder)
@@ -212,7 +244,7 @@ export default function PageThumbnails({
       return 0
     }
     const reslot = (p: Press) => {
-      const r = list.getBoundingClientRect()
+      const r = p.rect ?? list.getBoundingClientRect()
       const centre = p.y - p.dy + p.h / 2 - r.top + list.scrollTop
       const from = p.slots.findIndex((x) => x.id === p.id)
       let to = 0
@@ -242,7 +274,13 @@ export default function PageThumbnails({
     const tick = () => {
       const p = pressRef.current
       if (!p?.active) return
-      const r = list.getBoundingClientRect()
+      // One update per frame, however many touch events came in.
+      if (p.dirty) {
+        p.dirty = false
+        place(p)
+        reslot(p)
+      }
+      const r = p.rect ?? list.getBoundingClientRect()
       let v = 0
       if (p.y < r.top + EDGE) v = -MAX_SCROLL * Math.min(1, (r.top + EDGE - p.y) / EDGE)
       else if (p.y > r.bottom - EDGE) v = MAX_SCROLL * Math.min(1, (p.y - (r.bottom - EDGE)) / EDGE)
@@ -254,13 +292,13 @@ export default function PageThumbnails({
       p.raf = requestAnimationFrame(tick)
     }
 
-    const begin = (target: EventTarget | null, x: number, y: number, touchId: number | null) => {
+    const begin = (target: EventTarget | null, x: number, y: number, touchId: number | null, stylus = false) => {
       const el = (target as HTMLElement | null)?.closest?.('[data-thumb-id]') as HTMLElement | null
       if (!el || pressRef.current) return
       const r = el.getBoundingClientRect()
-      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0, slots: [], to: 0 }
+      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0, slots: [], to: 0, rect: null, dirty: false, stylus }
       pressRef.current = p
-      if (touchId !== null) p.timer = setTimeout(() => activate(x, y), HOLD_MS)
+      if (touchId !== null && !stylus) p.timer = setTimeout(() => activate(x, y), HOLD_MS)
     }
     const activate = (x: number, y: number) => {
       const p = pressRef.current
@@ -270,6 +308,7 @@ export default function PageThumbnails({
       p.y = y
       p.slots = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]')).map((el) => ({ id: el.dataset.thumbId!, el, top: el.offsetTop, h: el.offsetHeight }))
       p.to = p.slots.findIndex((x) => x.id === p.id)
+      p.rect = list.getBoundingClientRect()
       setDrag({ id: p.id, x, y, dx: p.dx, dy: p.dy })
       p.raf = requestAnimationFrame(tick)
     }
@@ -278,24 +317,34 @@ export default function PageThumbnails({
       if (!p) return
       if (!p.active) {
         const far = Math.hypot(x - p.x0, y - p.y0) > MOVE_SLOP
-        if (!far) return
-        if (p.touchId !== null) {
+        if (!far) {
+          // Still deciding: keep Safari from starting to scroll the list on
+          // this small wobble. Once it scrolls, the page can't be held still
+          // under the finger and the drag is no longer smooth.
+          if (e.cancelable) e.preventDefault()
+          return
+        }
+        if (p.touchId !== null && !p.stylus) {
           cancel() // the finger moved before the hold: it is a scroll
           return
         }
-        activate(x, y) // mouse: pressing and moving starts the drag
+        activate(x, y) // mouse or Pencil: pressing and moving starts the drag
       }
       if (e.cancelable) e.preventDefault()
       p.x = x
       p.y = y
-      place(p)
-      reslot(p)
+      p.dirty = true // applied on the next frame (tick)
     }
     const end = (commit: boolean) => {
       const p = pressRef.current
       if (!p) return
       if (p.timer) clearTimeout(p.timer)
       cancelAnimationFrame(p.raf)
+      if (p.active && p.dirty) {
+        p.dirty = false // the last move, not yet drawn
+        place(p)
+        reslot(p)
+      }
       pressRef.current = null
       if (!p.active) return
       suppressClickRef.current = true // the lift is not a tap on the page
@@ -346,7 +395,7 @@ export default function PageThumbnails({
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return cancel()
       const t = e.touches[0]
-      begin(e.target, t.clientX, t.clientY, t.identifier)
+      begin(e.target, t.clientX, t.clientY, t.identifier, (t as Touch & { touchType?: string }).touchType === 'stylus')
     }
     const onTouchMove = (e: TouchEvent) => {
       const t = touchOf(e)
@@ -421,7 +470,7 @@ export default function PageThumbnails({
         .map((a) => ({ type: a.type as Ink['type'], data: a.data as Ink['data'] })),
     [currentAnnotations]
   )
-  const inkOf = (id: string) => (id === currentPageId ? currentInk : ink[id] || [])
+  const inkOf = (id: string) => (id === currentPageId ? currentInk : ink[id] || NO_INK)
   const dragPage = drag ? byId.get(drag.id) : null
 
   return (

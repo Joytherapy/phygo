@@ -117,7 +117,7 @@ test('browser, mouse: drag page 3 to the top', { skip: noBrowser }, async () => 
     const thumbs = panel.locator('[data-thumb-id]');
     await thumbs.nth(2).waitFor();
     assert.equal(await thumbs.count(), 3);
-    await pg.waitForFunction(() => document.querySelectorAll('[data-page-thumbnails] polyline').length >= 2, null, { timeout: 10000 });
+    await pg.waitForFunction(() => document.querySelectorAll('[data-page-thumbnails] img[data-thumb-ink]').length >= 2, null, { timeout: 10000 });
 
     const third = await thumbs.nth(2).boundingBox();
     const first = await thumbs.nth(0).boundingBox();
