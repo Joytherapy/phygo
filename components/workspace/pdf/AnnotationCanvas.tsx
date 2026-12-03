@@ -53,6 +53,7 @@ import { Copy, Palette, Trash2 } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
+import { recognizeShape, type SnappedShape } from '@/lib/workspace/shapeSnap'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
@@ -61,6 +62,8 @@ import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnota
 
 const SEL_PAD = 8 // px between the selection and its box
 const HANDLE_HIT_PX = 24 // reach of the resize handle for a fingertip
+const HOLD_SNAP_MS = 500 // pen held still this long at the end of a stroke: try a shape
+const HOLD_MOVE_PX = 5 // tremor allowed while holding
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
 const DRAWING_TOOLS: AnnotationTool[] = ['pen', 'highlighter', 'line', 'rect', 'ellipse']
 const FREEHAND_TOOLS: AnnotationTool[] = ['pen', 'highlighter']
@@ -233,7 +236,23 @@ function findScrollParent(el: Element | null): HTMLElement | null {
   return (document.scrollingElement as HTMLElement) ?? null
 }
 
-type DrawGesture = { kind: 'draw'; pointerId: number; pointerType: string; tool: AnnotationTool; color: string; width: number; points: Pt[]; start: Point; end: Point; lastTs: number }
+type DrawGesture = {
+  kind: 'draw'
+  pointerId: number
+  pointerType: string
+  tool: AnnotationTool
+  color: string
+  width: number
+  points: Pt[]
+  start: Point
+  end: Point
+  lastTs: number
+  /** Pen: where the tip last came to rest (client px) and the timer that
+   *  turns the stroke into a shape if it stays there (see shapeSnap). */
+  hold?: { x: number; y: number; timer: ReturnType<typeof setTimeout> | null }
+  /** The shape the stroke became (normalized); saved instead of the ink. */
+  snap?: SnappedShape
+}
 type EraseGesture = { kind: 'erase'; pointerId: number; pointerType: string }
 type ReplaceAdd =
   | { type: 'stroke'; data: StrokeData }
@@ -556,13 +575,47 @@ export default function AnnotationCanvas({
     g.points.push({ x: n.x, y: n.y, p })
   }
 
+  // --- draw and hold: a held pen stroke becomes a clean shape -----------------
+
+  const armHold = (g: DrawGesture, x: number, y: number) => {
+    if (g.tool !== 'pen' || g.snap) return
+    const h = g.hold
+    if (h && Math.hypot(x - h.x, y - h.y) <= HOLD_MOVE_PX) return // still resting
+    if (h?.timer) clearTimeout(h.timer)
+    g.hold = { x, y, timer: setTimeout(() => trySnap(g), HOLD_SNAP_MS) }
+  }
+
+  const trySnap = (g: DrawGesture) => {
+    if (drawRef.current !== g || g.snap) return
+    const { w, h } = sizeRef.current
+    if (!w || !h) return
+    const shape = recognizeShape(g.points.map((q) => ({ x: q.x * w, y: q.y * h })))
+    if (!shape) return
+    g.snap = { ...shape, x1: shape.x1 / w, y1: shape.y1 / h, x2: shape.x2 / w, y2: shape.y2 / h }
+    clearLive()
+    showSnapPreview(g)
+  }
+
+  const showSnapPreview = (g: DrawGesture) => {
+    const sn = g.snap
+    if (!sn) return
+    updateShapePreview({ ...g, tool: sn.kind, start: { x: sn.x1, y: sn.y1 }, end: { x: sn.x2, y: sn.y2 } })
+  }
+
   const endDraw = (save: boolean) => {
     const g = drawRef.current
     drawRef.current = null
+    if (g?.hold?.timer) clearTimeout(g.hold.timer)
     document.removeEventListener('touchmove', blockEvent)
     hideShapePreviews()
     if (!g) return
     const p = propsRef.current
+
+    if (g.snap) {
+      clearLive()
+      if (save) p.onCreateShape({ ...g.snap, color: g.color, width: g.width })
+      return
+    }
 
     if (FREEHAND_TOOLS.includes(g.tool)) {
       if (!save || g.points.length === 0) {
@@ -931,6 +984,8 @@ export default function AnnotationCanvas({
 
     const draw = drawRef.current
     if (draw && e.pointerId === draw.pointerId) {
+      if (draw.snap) return // became a shape: it stays as it is until the lift
+      armHold(draw, e.clientX, e.clientY)
       measure() // the page may have moved; keep the line on the paper
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
       // Only samples newer than the last batch: WebKit can redeliver a batch.
@@ -1191,6 +1246,7 @@ export default function AnnotationCanvas({
     if (FREEHAND_TOOLS.includes(g.tool)) {
       pushSample(g, e.clientX, e.clientY, e.pressure)
       drawLive(g)
+      armHold(g, e.clientX, e.clientY)
     } else {
       updateShapePreview(g)
     }
@@ -1359,9 +1415,10 @@ export default function AnnotationCanvas({
         }}
       >
         {rendered}
-        {tool === 'line' && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
-        {tool === 'rect' && <rect ref={rectPreviewRef} {...previewCommon} />}
-        {tool === 'ellipse' && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
+        {/* Shape previews; with the pen, for a stroke held into a shape. */}
+        {(tool === 'line' || tool === 'pen') && <line ref={linePreviewRef} strokeLinecap="round" {...previewCommon} />}
+        {(tool === 'rect' || tool === 'pen') && <rect ref={rectPreviewRef} {...previewCommon} />}
+        {(tool === 'ellipse' || tool === 'pen') && <ellipse ref={ellipsePreviewRef} {...previewCommon} />}
         {lassoActive && (
           <path
             ref={lassoPathRef}
