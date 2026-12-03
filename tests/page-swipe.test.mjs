@@ -132,6 +132,10 @@ test('notebook: swipe to turn pages; short, vertical, last page and zoomed do no
   const { ctx, page, swipe, pinch } = await open(`/dashboard/workspace/notebook/${NB}`, 'svg[preserveAspectRatio="none"]');
   try {
     assert.equal(await counter(page), '1 di 3');
+    // Shapes sit in the toolbar itself, not behind a "more" menu.
+    for (const name of ['Linea', 'Rettangolo', 'Cerchio']) assert.ok(await page.getByRole('button', { name, exact: true }).isVisible(), name);
+    await page.getByRole('button', { name: 'Rettangolo', exact: true }).click();
+    assert.equal(await page.getByRole('button', { name: 'Rettangolo', exact: true }).getAttribute('class').then((c) => c.includes('7C83FF')), true, 'rectangle selected');
     // A notebook opens on the pen; with the select tool a finger turns pages.
     await page.getByRole('button', { name: 'Seleziona', exact: true }).click();
     await swipe(900, 500); // quick swipe left

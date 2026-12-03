@@ -182,3 +182,40 @@ test('browser, finger: press and hold to lift a page; a quick swipe does not mov
     await browser.close();
   }
 });
+
+test('browser: a page makes way only once the lifted one covers half of it, going down as going up', { skip: noBrowser }, async () => {
+  await call(`/api/workspace/notebooks/${NB}/pages`, { method: 'PATCH', body: JSON.stringify({ order: [P(1), P(2), P(3)] }) });
+  const browser = await playwright.chromium.launch({ executablePath: CHROMIUM });
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+    const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+    await ctx.addCookies([{ name, value, url: app.url }]);
+    const pg = await ctx.newPage();
+    await pg.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    await pg.getByRole('button', { name: 'Pagine', exact: true }).click();
+    const thumbs = pg.locator('[data-page-thumbnails] [data-thumb-id]');
+    await thumbs.nth(2).waitFor({ timeout: 20000 });
+    const order = () => thumbs.evaluateAll((els) => els.map((e) => e.dataset.thumbId));
+    const a = await thumbs.nth(0).boundingBox();
+    const b = await thumbs.nth(1).boundingBox();
+    const x = a.x + a.width / 2;
+    const y0 = a.y + 60;
+    await pg.mouse.move(x, y0);
+    await pg.mouse.down();
+    // Down by a third of a page: page 2 stays put (it used to swap at once).
+    await pg.mouse.move(x, y0 + a.height / 3, { steps: 6 });
+    await pg.locator('[data-thumb-ghost]').waitFor({ timeout: 2000 });
+    assert.deepEqual(await order(), [P(1), P(2), P(3)], 'no swap before covering half of page 2');
+    // Past page 2's middle: it makes way.
+    await pg.mouse.move(x, y0 + (b.y - a.y) + 12, { steps: 6 });
+    assert.deepEqual(await order(), [P(2), P(1), P(3)], 'swapped once over half of page 2');
+    // Back up a little: it stays (no flicker back and forth).
+    await pg.mouse.move(x, y0 + (b.y - a.y) - a.height / 3, { steps: 4 });
+    assert.deepEqual(await order(), [P(2), P(1), P(3)], 'no swap back on a small move');
+    await pg.mouse.up();
+    for (let i = 0; i < 50 && positions()[0] !== P(2); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(positions(), [P(2), P(1), P(3)]);
+  } finally {
+    await browser.close();
+  }
+});

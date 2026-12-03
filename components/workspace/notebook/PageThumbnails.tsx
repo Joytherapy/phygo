@@ -28,23 +28,12 @@ import {
 type Ink = { type: 'stroke' | 'shape' | 'image'; data: StrokeData | ShapeAnnotationData | ImageAnnotationData }
 
 const THUMB_W = 132
-const HOLD_MS = 250 // press and hold this long to lift a page (touch)
-const MOVE_SLOP = 8 // px a finger may wander during the hold
+const HOLD_MS = 200 // press and hold this long to lift a page (touch)
+const MOVE_SLOP = 12 // px a finger may wander during the hold
 const EDGE = 64 // px from the list's top or bottom where it scrolls by itself
 const MAX_SCROLL = 16 // px per frame at the very edge
 const GLIDE = 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
 const PAPER_REF_W = 800 // ink widths are in on-screen px of a page about this wide
-
-/** Moves `id` to the place of `overId` in `order`. */
-export function movePage(order: string[], id: string, overId: string): string[] {
-  const from = order.indexOf(id)
-  const to = order.indexOf(overId)
-  if (from < 0 || to < 0 || from === to) return order
-  const next = order.slice()
-  next.splice(from, 1)
-  next.splice(to, 0, id)
-  return next
-}
 
 /** A photo in a thumbnail: the page's own photo (a photo page), or an image
  *  placed on the page, with its crop and rotation (see ImageAnnotationLayer). */
@@ -194,16 +183,22 @@ export default function PageThumbnails({
     const list = listRef.current
     if (!list) return
 
-    // Which slot the lifted page is over: its centre against the middle of
-    // each page, from the layout (offsetTop), not from what is drawn there,
-    // since gliding pages are transformed. A page swaps once the lifted one
-    // covers half of it, not as soon as the finger touches its edge.
-    const thumbAt = (p: Press) => {
+    // The slot for the lifted page: how many of the OTHER pages have their
+    // middle above the lifted page's centre (from the layout, offsetTop, not
+    // from what is drawn, since gliding pages are transformed). So a page
+    // makes way only once the lifted one covers half of it, the same going
+    // down as going up (it used to swap as soon as a page left its own slot
+    // going down).
+    const slotOrder = (p: Press): string[] => {
       const r = list.getBoundingClientRect()
       const centre = p.y - p.dy + p.h / 2 - r.top + list.scrollTop
-      const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
-      for (const el of els) if (centre < el.offsetTop + el.offsetHeight / 2) return el.dataset.thumbId
-      return els[els.length - 1]?.dataset.thumbId
+      const others = orderRef.current.filter((id) => id !== p.id)
+      let idx = 0
+      for (const el of Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))) {
+        if (el.dataset.thumbId === p.id) continue
+        if (el.offsetTop + el.offsetHeight / 2 < centre) idx++
+      }
+      return [...others.slice(0, idx), p.id, ...others.slice(idx)]
     }
 
     // Where every page is drawn now (in list coordinates), gliding ones
@@ -222,10 +217,8 @@ export default function PageThumbnails({
     }
 
     const reslot = (p: Press) => {
-      const overId = thumbAt(p)
-      if (!overId || overId === p.id) return
-      const next = movePage(orderRef.current, p.id, overId)
-      if (next === orderRef.current) return
+      const next = slotOrder(p)
+      if (next.join(',') === orderRef.current.join(',')) return
       snapshot()
       orderRef.current = next
       setOrder(next)
