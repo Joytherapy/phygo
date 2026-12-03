@@ -54,6 +54,8 @@ import NoteSelectionPopup from './NoteSelectionPopup'
 import PageThumbnails from './PageThumbnails'
 import NewPageMenu, { type NewPageOptions } from './NewPageMenu'
 import { useSignedUrl } from '@/lib/workspace/signedUrl'
+import { usePageSwipe } from '@/lib/workspace/usePageSwipe'
+import { usePencilMode } from '@/lib/workspace/pencilMode'
 
 export type NotebookCreatableAnnotation =
   | { type: 'stroke'; data: StrokeData }
@@ -329,6 +331,19 @@ export default function NotebookPageView({
       if (pinch) endPinch()
     }
   }, [paperWidth, paperHeight])
+
+  // Swipe sideways to turn the page (as in GoodNotes), when a finger isn't
+  // writing: with the Select tool, or when only the Pencil writes.
+  const { pencilOnly } = usePencilMode()
+  usePageSwipe({
+    scrollRef,
+    contentRef: zoomBoxRef,
+    enabled: tool === 'select' || (pencilOnly && tool !== 'text'),
+    canPrev: pageIndex > 0,
+    canNext: pageIndex < pageCount - 1,
+    onPrev: onPrevPage,
+    onNext: onNextPage,
+  })
 
   // Two-finger tap = undo, three-finger tap = redo (GoodNotes gestures).
   useMultiFingerTap(scrollRef, (n) => {

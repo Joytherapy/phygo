@@ -1331,6 +1331,7 @@ export default function AnnotationCanvas({
     }
 
     if (drawRef.current || eraseRef.current || lassoRef.current || moveRef.current) return // one gesture at a time
+    if (e.pointerType === 'touch') inkInput.fingerInkAt = performance.now() // a finger is writing, not turning the page
 
     measure()
     const n = toNorm(e.clientX, e.clientY)

@@ -13,6 +13,9 @@ export const inkInput = {
   penDown: false,
   lastPenAt: 0,
   pinching: false,
+  /** When a finger last started drawing, erasing or a lasso gesture (not a
+   *  scroll): a page swipe that coincides with it is not a page turn. */
+  fingerInkAt: 0,
 }
 
 const cancelListeners = new Set<Listener>()

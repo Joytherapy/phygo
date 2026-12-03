@@ -2,6 +2,8 @@
 
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
 import { usePinchZoom } from '@/lib/workspace/usePinchZoom'
+import { usePageSwipe } from '@/lib/workspace/usePageSwipe'
+import { usePencilMode } from '@/lib/workspace/pencilMode'
 import PdfThumbnailRail from './PdfThumbnailRail'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
@@ -161,6 +163,18 @@ export default function PdfViewer({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [scrollEl])
+  // Swipe sideways to turn the page, when a finger isn't writing: with the
+  // Select tool, or when only the Pencil writes (a finger then scrolls).
+  const { pencilOnly } = usePencilMode()
+  usePageSwipe({
+    scrollRef: pageScrollRef,
+    contentRef: zoomBoxRef,
+    enabled: tool === 'select' || (pencilOnly && tool !== 'text'),
+    canPrev: pageNumber > 1,
+    canNext: !!numPages && pageNumber < numPages,
+    onPrev: () => goToPage(pageNumber - 1),
+    onNext: () => goToPage(pageNumber + 1),
+  })
   const settleZoom = usePinchZoom({ scrollRef: pageScrollRef, boxRef: zoomBoxRef, contentRef: pageWrapRef, zoom, min: MIN_ZOOM, max: MAX_ZOOM, onCommit: setZoom })
 
   const goToPage = useCallback(
