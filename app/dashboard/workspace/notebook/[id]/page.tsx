@@ -1,5 +1,6 @@
 'use client'
 
+import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft, Loader2 } from 'lucide-react'
@@ -443,6 +444,12 @@ export default function WorkspaceNotebookPageRoute() {
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
 
+  const handleRecordingsChange = useCallback((pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => {
+    setPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, content: { ...p.content, recordings: update(((p.content as { recordings?: LectureRecording[] }).recordings) || []) } } : p))
+    )
+  }, [])
+
   const handleDeletePage = async () => {
     if (!currentPage || pages.length <= 1) return
     const deletingIndex = pageIndex
@@ -531,6 +538,7 @@ export default function WorkspaceNotebookPageRoute() {
             pages={pages}
             onGoToPage={(id) => setPageIndex(Math.max(0, pages.findIndex((p) => p.id === id)))}
             onReorderPages={handleReorderPages}
+            onRecordingsChange={handleRecordingsChange}
           />
         )}
       </div>

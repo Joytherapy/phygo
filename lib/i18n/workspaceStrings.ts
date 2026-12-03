@@ -52,6 +52,7 @@ interface WorkspaceDict {
     newFolderTitle: string
     newFolderPlaceholder: string
     newNotebookTitle: string
+    moreOptions: string
     newNotebookPlaceholder: string
     renameTitle: string
     moveTitle: string
@@ -201,6 +202,37 @@ interface WorkspaceDict {
     addingPage: string
     addPageFailed: string
   }
+  audio: {
+    title: string
+    hint: string
+    record: string
+    recording: string
+    paused: string
+    pause: string
+    resume: string
+    stop: string
+    saving: string
+    saveFailed: string
+    sessionExpired: string
+    retry: string
+    micDenied: string
+    notSupported: string
+    recordings: string
+    play: string
+    delete: string
+    confirmDelete: string
+    deleteFailed: string
+    pageN: string
+    position: string
+    speed: string
+    close: string
+    jumpToWriting: string
+    marksHint: string
+    noMarks: string
+    noMarksOtherPage: string
+    playFailed: string
+  }
+
   tags: {
     addTag: string
     placeholder: string
@@ -308,7 +340,7 @@ const it: WorkspaceDict = {
   },
   dialog: {
     newFolderTitle: 'Nuova cartella', newFolderPlaceholder: 'Nome della cartella',
-    newNotebookTitle: 'Nuovo notebook', newNotebookPlaceholder: 'Nome del notebook',
+    newNotebookTitle: 'Nuovo notebook', moreOptions: 'Altre opzioni sotto', newNotebookPlaceholder: 'Nome del notebook',
     renameTitle: 'Rinomina', moveTitle: 'Sposta in…', moveToRoot: 'Il mio Workspace (radice)',
     confirmDeleteTitle: 'Spostare nel cestino?', confirmDeleteBody: 'Potrai ripristinarlo in qualsiasi momento dal Cestino.',
     cancel: 'Annulla', create: 'Crea', save: 'Salva', move: 'Sposta', delete: 'Sposta nel cestino',
@@ -341,7 +373,10 @@ const it: WorkspaceDict = {
     templateBlank: 'Bianca', templateRuled: 'A righe', templateGrid: 'A quadretti', templateDotted: 'A puntini', templateCornell: 'Studio (Cornell)', cornellHint: 'Pagina per studiare: a sinistra parole chiave e domande, a destra gli appunti della lezione, in basso il riassunto. Per ripassare copri gli appunti e rispondi alle domande.', cornellCue: 'Parole chiave e domande', cornellNotes: 'Appunti', cornellSummary: 'Riassunto', untitled: 'Notebook senza titolo',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Quadrato', paperColor: 'Colore del foglio',
     pageSettings: 'Impostazioni pagina', deletePageConfirm: 'Eliminare questa pagina?', lastPage: 'Il notebook deve avere almeno una pagina', pages: 'Pagine', reorderPage: 'Tieni premuto e trascina per spostare la pagina', closePages: 'Chiudi pagine', onlyBookmarked: 'Solo pagine con segnalibro', pageN: 'Pagina {n}', addPage: 'Aggiungi pagina', pageFromPhoto: 'Pagina da foto', pageFromPhotoHint: 'La foto riempie una pagina nuova: puoi scriverci sopra.', addingPage: 'Aggiungo la pagina…', addPageFailed: 'Non sono riuscito ad aggiungere la pagina. Riprova.',
+  },  audio: {
+    title: "Registra la lezione", hint: "Registra l'audio mentre scrivi. Poi, riascoltando, tocca i pallini gialli sulla barra: senti cosa si diceva quando hai scritto quella parte.", record: "Inizia a registrare", recording: "Sto registrando", paused: "In pausa", pause: "Pausa", resume: "Riprendi", stop: "Ferma", saving: "Salvo la registrazione…", saveFailed: "Registrazione non salvata. Riprova.", sessionExpired: "Sessione scaduta: accedi di nuovo.", retry: "Riprova", micDenied: "Serve il permesso del microfono: consentilo nelle impostazioni del browser.", notSupported: "Questo dispositivo non può registrare audio qui.", recordings: "Registrazioni", play: "Ascolta", delete: "Elimina registrazione", confirmDelete: "Elimina", deleteFailed: "Non sono riuscito a eliminarla. Riprova.", pageN: "pag. {n}", position: "Posizione", speed: "Velocità", close: "Chiudi", jumpToWriting: "Vai a quando hai scritto", marksHint: "Pallini gialli: i momenti in cui hai scritto su questa pagina. Toccane uno.", noMarks: "Su questa pagina non hai scritto durante questa registrazione.", noMarksOtherPage: "Vai alla pagina dove hai registrato per vedere i momenti in cui hai scritto.", playFailed: "Non riesco a riprodurre la registrazione.",
   },
+
   tags: { addTag: 'Aggiungi tag', placeholder: 'es. Esame, Anatomia…' },
   save: { saving: 'Salvataggio…', saved: 'Salvato', offline: 'Offline — verrà sincronizzato' },
   search: { placeholder: 'Cerca nel Workspace…', noResults: 'Nessun risultato', resultsIn: 'in', inNotes: 'Nelle note e nei passaggi evidenziati', notesHint: 'Cerca nelle note di testo e nei passaggi evidenziati dei PDF, non nella scrittura a mano.', pageN: 'pagina {n}' },
@@ -424,7 +459,7 @@ const en: WorkspaceDict = {
   },
   dialog: {
     newFolderTitle: 'New folder', newFolderPlaceholder: 'Folder name',
-    newNotebookTitle: 'New notebook', newNotebookPlaceholder: 'Notebook name',
+    newNotebookTitle: 'New notebook', moreOptions: 'More options below', newNotebookPlaceholder: 'Notebook name',
     renameTitle: 'Rename', moveTitle: 'Move to…', moveToRoot: 'My Workspace (root)',
     confirmDeleteTitle: 'Move to trash?', confirmDeleteBody: 'You can restore it anytime from Trash.',
     cancel: 'Cancel', create: 'Create', save: 'Save', move: 'Move', delete: 'Move to trash',
@@ -457,7 +492,10 @@ const en: WorkspaceDict = {
     templateBlank: 'Blank', templateRuled: 'Ruled', templateGrid: 'Grid', templateDotted: 'Dotted', templateCornell: 'Study (Cornell)', cornellHint: 'A page made for studying: key words and questions on the left, lecture notes on the right, a summary at the bottom. To review, cover the notes and answer the questions.', cornellCue: 'Key words & questions', cornellNotes: 'Notes', cornellSummary: 'Summary', untitled: 'Untitled notebook',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Square', paperColor: 'Paper color',
     pageSettings: 'Page settings', deletePageConfirm: 'Delete this page?', lastPage: 'A notebook must keep at least one page', pages: 'Pages', reorderPage: 'Press and hold, then drag to move the page', closePages: 'Close pages', onlyBookmarked: 'Bookmarked pages only', pageN: 'Page {n}', addPage: 'Add page', pageFromPhoto: 'Page from a photo', pageFromPhotoHint: 'The photo fills a new page you can write on.', addingPage: 'Adding the page…', addPageFailed: 'Could not add the page. Try again.',
+  },  audio: {
+    title: "Record the lecture", hint: "Record audio while you write. When you listen back, tap the yellow dots on the bar to hear what was said when you wrote that part.", record: "Start recording", recording: "Recording", paused: "Paused", pause: "Pause", resume: "Resume", stop: "Stop", saving: "Saving the recording…", saveFailed: "Recording not saved. Try again.", sessionExpired: "Session expired: sign in again.", retry: "Try again", micDenied: "Microphone permission needed: allow it in your browser settings.", notSupported: "This device can't record audio here.", recordings: "Recordings", play: "Play", delete: "Delete recording", confirmDelete: "Delete", deleteFailed: "Couldn't delete it. Try again.", pageN: "p. {n}", position: "Position", speed: "Speed", close: "Close", jumpToWriting: "Go to when you wrote this", marksHint: "Yellow dots: the moments you wrote on this page. Tap one.", noMarks: "You didn't write on this page during this recording.", noMarksOtherPage: "Go to the page where you recorded to see when you wrote.", playFailed: "Can't play the recording.",
   },
+
   tags: { addTag: 'Add tag', placeholder: 'e.g. Exam, Anatomy…' },
   save: { saving: 'Saving…', saved: 'Saved', offline: 'Offline — will sync' },
   search: { placeholder: 'Search Workspace…', noResults: 'No results', resultsIn: 'in', inNotes: 'In notes and highlights', notesHint: 'Searches text notes and highlighted PDF passages, not handwriting.', pageN: 'page {n}' },
@@ -540,7 +578,7 @@ const es: WorkspaceDict = {
   },
   dialog: {
     newFolderTitle: 'Nueva carpeta', newFolderPlaceholder: 'Nombre de la carpeta',
-    newNotebookTitle: 'Nuevo cuaderno', newNotebookPlaceholder: 'Nombre del cuaderno',
+    newNotebookTitle: 'Nuevo cuaderno', moreOptions: 'Más opciones abajo', newNotebookPlaceholder: 'Nombre del cuaderno',
     renameTitle: 'Renombrar', moveTitle: 'Mover a…', moveToRoot: 'Mi Workspace (raíz)',
     confirmDeleteTitle: '¿Mover a la papelera?', confirmDeleteBody: 'Podrás restaurarlo cuando quieras desde la Papelera.',
     cancel: 'Cancelar', create: 'Crear', save: 'Guardar', move: 'Mover', delete: 'Mover a la papelera',
@@ -573,7 +611,10 @@ const es: WorkspaceDict = {
     templateBlank: 'En blanco', templateRuled: 'Rayada', templateGrid: 'Cuadriculada', templateDotted: 'Punteada', templateCornell: 'Estudio (Cornell)', cornellHint: 'Página para estudiar: a la izquierda palabras clave y preguntas, a la derecha los apuntes de clase, abajo el resumen. Para repasar, tapa los apuntes y responde a las preguntas.', cornellCue: 'Palabras clave y preguntas', cornellNotes: 'Apuntes', cornellSummary: 'Resumen', untitled: 'Cuaderno sin título',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Carta', formatSquare: 'Cuadrado', paperColor: 'Color del papel',
     pageSettings: 'Ajustes de página', deletePageConfirm: '¿Eliminar esta página?', lastPage: 'Un cuaderno debe tener al menos una página', pages: 'Páginas', reorderPage: 'Mantén pulsado y arrastra para mover la página', closePages: 'Cerrar páginas', onlyBookmarked: 'Solo páginas marcadas', pageN: 'Página {n}', addPage: 'Añadir página', pageFromPhoto: 'Página desde una foto', pageFromPhotoHint: 'La foto llena una página nueva en la que puedes escribir.', addingPage: 'Añadiendo la página…', addPageFailed: 'No se pudo añadir la página. Inténtalo de nuevo.',
+  },  audio: {
+    title: "Grabar la clase", hint: "Graba el audio mientras escribes. Al escucharlo, toca los puntos amarillos de la barra para oír lo que se decía cuando escribiste esa parte.", record: "Empezar a grabar", recording: "Grabando", paused: "En pausa", pause: "Pausa", resume: "Reanudar", stop: "Detener", saving: "Guardando la grabación…", saveFailed: "Grabación no guardada. Inténtalo de nuevo.", sessionExpired: "Sesión caducada: vuelve a entrar.", retry: "Reintentar", micDenied: "Hace falta permiso del micrófono: actívalo en los ajustes del navegador.", notSupported: "Este dispositivo no puede grabar audio aquí.", recordings: "Grabaciones", play: "Escuchar", delete: "Eliminar grabación", confirmDelete: "Eliminar", deleteFailed: "No se pudo eliminar. Inténtalo de nuevo.", pageN: "pág. {n}", position: "Posición", speed: "Velocidad", close: "Cerrar", jumpToWriting: "Ir a cuando escribiste esto", marksHint: "Puntos amarillos: los momentos en que escribiste en esta página. Toca uno.", noMarks: "No escribiste en esta página durante esta grabación.", noMarksOtherPage: "Ve a la página donde grabaste para ver cuándo escribiste.", playFailed: "No se puede reproducir la grabación.",
   },
+
   tags: { addTag: 'Añadir etiqueta', placeholder: 'ej. Examen, Anatomía…' },
   save: { saving: 'Guardando…', saved: 'Guardado', offline: 'Sin conexión — se sincronizará' },
   search: { placeholder: 'Buscar en Workspace…', noResults: 'Sin resultados', resultsIn: 'en', inNotes: 'En notas y pasajes resaltados', notesHint: 'Busca en notas de texto y pasajes resaltados de los PDF, no en la escritura a mano.', pageN: 'página {n}' },
@@ -656,7 +697,7 @@ const fr: WorkspaceDict = {
   },
   dialog: {
     newFolderTitle: 'Nouveau dossier', newFolderPlaceholder: 'Nom du dossier',
-    newNotebookTitle: 'Nouveau notebook', newNotebookPlaceholder: 'Nom du notebook',
+    newNotebookTitle: 'Nouveau notebook', moreOptions: 'Plus d’options en dessous', newNotebookPlaceholder: 'Nom du notebook',
     renameTitle: 'Renommer', moveTitle: 'Déplacer vers…', moveToRoot: 'Mon Workspace (racine)',
     confirmDeleteTitle: 'Mettre à la corbeille ?', confirmDeleteBody: 'Vous pourrez le restaurer à tout moment depuis la Corbeille.',
     cancel: 'Annuler', create: 'Créer', save: 'Enregistrer', move: 'Déplacer', delete: 'Mettre à la corbeille',
@@ -689,7 +730,10 @@ const fr: WorkspaceDict = {
     templateBlank: 'Vierge', templateRuled: 'Lignée', templateGrid: 'Quadrillée', templateDotted: 'Pointillée', templateCornell: 'Étude (Cornell)', cornellHint: 'Une page pour réviser : à gauche mots-clés et questions, à droite les notes du cours, en bas le résumé. Pour réviser, cache les notes et réponds aux questions.', cornellCue: 'Mots-clés et questions', cornellNotes: 'Notes', cornellSummary: 'Résumé', untitled: 'Notebook sans titre',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Carré', paperColor: 'Couleur du papier',
     pageSettings: 'Paramètres de la page', deletePageConfirm: 'Supprimer cette page ?', lastPage: 'Un notebook doit garder au moins une page', pages: 'Pages', reorderPage: 'Maintenez puis glissez pour déplacer la page', closePages: 'Fermer les pages', onlyBookmarked: 'Pages avec signet uniquement', pageN: 'Page {n}', addPage: 'Ajouter la page', pageFromPhoto: 'Page depuis une photo', pageFromPhotoHint: 'La photo remplit une nouvelle page sur laquelle vous pouvez écrire.', addingPage: 'Ajout de la page…', addPageFailed: 'Impossible d’ajouter la page. Réessayez.',
+  },  audio: {
+    title: "Enregistrer le cours", hint: "Enregistre l'audio pendant que tu écris. À la réécoute, touche les points jaunes de la barre pour entendre ce qui se disait quand tu as écrit ce passage.", record: "Démarrer l'enregistrement", recording: "Enregistrement", paused: "En pause", pause: "Pause", resume: "Reprendre", stop: "Arrêter", saving: "J'enregistre…", saveFailed: "Enregistrement non sauvegardé. Réessaie.", sessionExpired: "Session expirée : reconnecte-toi.", retry: "Réessayer", micDenied: "Autorisation du micro nécessaire : active-la dans les réglages du navigateur.", notSupported: "Cet appareil ne peut pas enregistrer ici.", recordings: "Enregistrements", play: "Écouter", delete: "Supprimer l'enregistrement", confirmDelete: "Supprimer", deleteFailed: "Suppression impossible. Réessaie.", pageN: "p. {n}", position: "Position", speed: "Vitesse", close: "Fermer", jumpToWriting: "Aller au moment où tu as écrit ceci", marksHint: "Points jaunes : les moments où tu as écrit sur cette page. Touche-en un.", noMarks: "Tu n'as pas écrit sur cette page pendant cet enregistrement.", noMarksOtherPage: "Va sur la page où tu as enregistré pour voir quand tu as écrit.", playFailed: "Impossible de lire l'enregistrement.",
   },
+
   tags: { addTag: 'Ajouter un tag', placeholder: 'ex. Examen, Anatomie…' },
   save: { saving: 'Enregistrement…', saved: 'Enregistré', offline: 'Hors ligne — sera synchronisé' },
   search: { placeholder: 'Rechercher dans le Workspace…', noResults: 'Aucun résultat', resultsIn: 'dans', inNotes: 'Dans les notes et passages surlignés', notesHint: 'Cherche dans les notes texte et les passages surlignés des PDF, pas dans l’écriture manuscrite.', pageN: 'page {n}' },

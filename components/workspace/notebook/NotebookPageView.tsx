@@ -11,6 +11,8 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
+import LectureAudio from './LectureAudio'
+import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { CornellZoneLabels, TemplateHint } from './CornellParts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
@@ -147,6 +149,7 @@ export default function NotebookPageView({
   pages,
   onGoToPage,
   onReorderPages,
+  onRecordingsChange,
 }: {
   page: WorkspaceNotebookPage
   pageIndex: number
@@ -177,6 +180,8 @@ export default function NotebookPageView({
   pages: WorkspaceNotebookPage[]
   onGoToPage: (pageId: string) => void
   onReorderPages: (order: string[]) => void
+  /** A page's lecture recordings changed (added or deleted). */
+  onRecordingsChange?: (pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => void
 }) {
   const ui = useWorkspaceUi()
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null)
@@ -439,6 +444,9 @@ export default function NotebookPageView({
         </div>
 
         <div className="flex items-center gap-1">
+          {onRecordingsChange && (
+            <LectureAudio notebookId={notebookId} page={page} pages={pages} annotations={annotations} onRecordingsChange={onRecordingsChange} />
+          )}
           <NewPageMenu
             current={{ template: page.template, format, paperColor }}
             onAdd={onAddPage}
