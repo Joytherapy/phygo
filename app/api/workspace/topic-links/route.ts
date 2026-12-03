@@ -66,8 +66,8 @@ async function readAll<T>(db: any, table: string, select: string, order = 'id'):
   }
 }
 
-async function loadData(db: any): Promise<TopicData> {
-  if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.data
+async function loadData(db: any, cacheable: boolean): Promise<TopicData> {
+  if (cacheable && cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.data
   const exerciseRegions = Array.from(new Set(Object.values(REGIONS).flatMap((r) => r.exercises)))
   const [conditions, zones, zoneConditions, phases, physiology, structures, tests, exerciseCounts] = await Promise.all([
     // Only the translated names, not the whole translated sheets.
@@ -107,15 +107,19 @@ async function loadData(db: any): Promise<TopicData> {
     exerciseCounts: Object.fromEntries(exerciseCounts),
   }
   // Keep only a complete read: an empty knowledge base means a failed read.
-  if (conditions.length) cache = { at: Date.now(), data }
+  if (cacheable && conditions.length) cache = { at: Date.now(), data }
   return data
 }
 
 export async function GET(request: NextRequest) {
-  const { unauthorized } = await requireWorkspaceUser()
+  const { unauthorized, supabase } = await requireWorkspaceUser()
   if (unauthorized) return unauthorized
-  const db = serviceClient()
-  if (!db) return NextResponse.json({ topic: '', regions: [], sections: [] }, { status: 503 })
+  // Without the service key (preview deployments) the user's own client
+  // still reads what is public by RLS: condition sheets, body map, rehab
+  // phases and exercises (organ pages, system tests and physiology then
+  // stay out). Such a partial read is not cached.
+  const service = serviceClient()
+  const db = service ?? supabase
 
   const params = request.nextUrl.searchParams
   const topic = (params.get('topic') || '').slice(0, 120)
@@ -124,7 +128,7 @@ export async function GET(request: NextRequest) {
   if (!topic.trim()) return NextResponse.json({ topic: '', regions: [], sections: [] })
 
   try {
-    const data = await loadData(db)
+    const data = await loadData(db, Boolean(service))
     return NextResponse.json(buildTopicLinks(topic, data, lang))
   } catch (err) {
     console.error('topic-links error:', err instanceof Error ? err.message : err)
