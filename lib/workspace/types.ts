@@ -120,6 +120,8 @@ export type StrokeData = {
    *  carries its pressure and the stroke is drawn with variable width (see
    *  AnnotationCanvas). Strokes without it render at uniform width. */
   ink?: 'v2'
+  /** The pen's nib (absent = fountain, the original pen). See lib/workspace/penType.ts. */
+  pen?: 'ball' | 'brush'
 }
 
 // `backgroundColor` is OPTIONAL and undefined/null by default — a text box

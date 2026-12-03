@@ -49,7 +49,7 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ClipboardCopy, ClipboardPaste, Copy, Crop, GraduationCap, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
+import { ClipboardCopy, ClipboardPaste, Copy, Crop, GraduationCap, Loader2, Palette, Scissors, Trash2, Type, X } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import { isRepeat, outlineToPath, strokeOptions } from '@/lib/workspace/inkPath'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
@@ -57,6 +57,7 @@ import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
 import { recognizeShape, type SnappedShape } from '@/lib/workspace/shapeSnap'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
+import { getPenType } from '@/lib/workspace/penType'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -86,13 +87,16 @@ function clamp01(n: number) {
   return Math.min(1, Math.max(0, n))
 }
 
+/** The copied selection whose paste pill was used or closed (see `clip`). */
+let dismissedClip: unknown = null
+
 function blockEvent(e: Event) {
   if (e.cancelable) e.preventDefault()
 }
 
 // --- stroke geometry ----------------------------------------------------
 
-function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink'>, size: Size, last = true): string {
+function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink' | 'pen'>, size: Size, last = true): string {
   if (!points.length || size.w === 0) return ''
   const pressured = data.ink === 'v2' && data.tool !== 'highlighter'
   const input: number[][] = []
@@ -101,7 +105,7 @@ function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeD
     if (pressured && isRepeat(points, i)) continue // strokes saved before the iPad dedupe fix
     input.push([pt[0] * size.w, pt[1] * size.h, pt[2] ?? 0.5])
   }
-  return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last)))
+  return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last, data.tool === 'highlighter' ? 'fountain' : data.pen ?? 'fountain')))
 }
 
 // HIGHLIGHTER STRAIGHT-LINE ASSIST: a nearly straight marker drag snaps to a
@@ -489,7 +493,7 @@ export default function AnnotationCanvas({
     const pts = predicted.length ? g.points.concat(predicted) : g.points
     const d = strokePath(
       pts.map((q): [number, number, number] => [q.x, q.y, q.p]),
-      { tool: g.tool as StrokeData['tool'], width: g.width, ink: pressured ? 'v2' : undefined },
+      { tool: g.tool as StrokeData['tool'], width: g.width, ink: pressured ? 'v2' : undefined, pen: g.tool === 'pen' && getPenType() !== 'fountain' ? (getPenType() as 'ball' | 'brush') : undefined },
       sizeRef.current,
       false
     )
@@ -626,6 +630,8 @@ export default function AnnotationCanvas({
         ),
       }
       if (pressured) data.ink = 'v2'
+      const nib = getPenType()
+      if (g.tool === 'pen' && nib !== 'fountain') data.pen = nib
       p.onCreateStroke(data)
       return
     }
@@ -721,7 +727,7 @@ export default function AnnotationCanvas({
         if (!id || !working.points.some((pt) => pt === null)) continue // already gone, or not actually erased
         removeIds.push(id)
         for (const run of splitRuns(working.points)) {
-          const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+          const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run, ...(working.original.ink ? { ink: working.original.ink } : {}), ...(working.original.pen ? { pen: working.original.pen } : {}) }
           if (working.original.ink) data.ink = working.original.ink
           add.push({ type: 'stroke', data })
         }
@@ -742,7 +748,7 @@ export default function AnnotationCanvas({
       const runs = splitRuns(working.points)
       p.onDelete(id)
       for (const run of runs) {
-        const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+        const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run, ...(working.original.ink ? { ink: working.original.ink } : {}), ...(working.original.pen ? { pen: working.original.pen } : {}) }
         if (working.original.ink) data.ink = working.original.ink
         p.onCreateStroke(data)
       }
@@ -1001,7 +1007,7 @@ export default function AnnotationCanvas({
     ctx.fillStyle = '#000000'
     for (const a of ink) {
       const d = a.data as StrokeData
-      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink }, { w, h })
+      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink, pen: d.pen }, { w, h })
       if (path) ctx.fill(new Path2D(path))
     }
     setToText('busy')
@@ -1061,13 +1067,21 @@ export default function AnnotationCanvas({
   const pasteClip = () => {
     const p = propsRef.current
     const c = getClip()
+    dismissedClip = c
     const { w, h } = sizeRef.current
     if (!c || !p.onReplace || !(w > 0) || !(h > 0)) return
     const here = new Set(p.selectable.map((a) => a.id))
     const add = placeClip(c, h / w, c.sourceIds.some((id) => here.has(id))) as ReplaceAdd[]
     setSelected(p.onReplace([], add)) // pasted and selected, ready to move
   }
-  const clip = useClip()
+  const clipNow = useClip()
+  // The paste pill goes once used or dismissed, until something new is copied.
+  const [, forceClip] = useState(0)
+  const clip = clipNow && clipNow !== dismissedClip ? clipNow : null
+  const hideClip = () => {
+    dismissedClip = clipNow
+    forceClip((n) => n + 1)
+  }
 
   const duplicateSelection = () => {
     const p = propsRef.current
@@ -1729,7 +1743,7 @@ export default function AnnotationCanvas({
       )}
       {lassoActive && onReplace && clip && !selBox && !loopOffer && (
         // Something copied: paste it here (another page, notebook or PDF too).
-        <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2" style={{ pointerEvents: 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2" data-lasso-paste-pill style={{ pointerEvents: 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={pasteClip}
@@ -1738,6 +1752,16 @@ export default function AnnotationCanvas({
           >
             <ClipboardPaste size={16} />
             {ui.annotate.lassoPaste}
+          </button>
+          <button
+            type="button"
+            onClick={hideClip}
+            aria-label={ui.annotate.lassoPasteHide}
+            title={ui.annotate.lassoPasteHide}
+            data-lasso-paste-hide
+            className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] text-ink/60 dark:text-white/60 shadow-soft"
+          >
+            <X size={12} />
           </button>
         </div>
       )}

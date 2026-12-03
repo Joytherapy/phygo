@@ -11,6 +11,7 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
+import ZoomLens, { LensFrame, type LensBox } from './ZoomLens'
 import FlashcardReview from './FlashcardReview'
 import type { CardArea, Flashcard } from '@/lib/workspace/flashcards'
 import LectureAudio from './LectureAudio'
@@ -34,6 +35,7 @@ import {
   Download,
   GraduationCap,
   X,
+  ZoomIn,
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -210,6 +212,8 @@ export default function NotebookPageView({
   const [cardQ, setCardQ] = useState<{ pageId: string; area: CardArea } | null>(null)
   const [cardNote, setCardNote] = useState<string | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // Zoom window: the box of the page it writes into, and its height.
+  const [lens, setLens] = useState<{ box: LensBox; h: number } | null>(null)
   const cards = onFlashcardsChange && annotationsOf
   const pickCardArea = async (area: CardArea) => {
     if (!onFlashcardsChange) return
@@ -478,6 +482,16 @@ export default function NotebookPageView({
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            onClick={() => setLens((l) => (l ? null : { box: { x: 0.06, y: 0.08, w: 0.42, lineStart: 0.06 }, h: 0.08 }))}
+            aria-label={ui.annotate.lens}
+            title={ui.annotate.lens}
+            aria-pressed={!!lens}
+            data-zoom-lens-toggle
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${lens ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'}`}
+          >
+            <ZoomIn size={15} />
+          </button>
           {cards && (
             <button
               onClick={() => setReviewOpen(true)}
@@ -748,6 +762,7 @@ export default function NotebookPageView({
             eraserSize={eraserSize}
             flashcard={cards ? { label: cardQ && cardQ.pageId === page.id ? ui.cards.makeAnswer : ui.cards.makeQuestion, onPick: pickCardArea } : undefined}
           />
+          {lens && <LensFrame box={lens.box} h={lens.h} onMove={(box) => setLens((l) => (l ? { ...l, box } : l))} />}
           <TextAnnotationLayer
             annotations={textAnnotations}
             tool={tool}
@@ -771,6 +786,30 @@ export default function NotebookPageView({
         <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
       </div>
       </div>
+      {lens && (
+        <ZoomLens
+          box={lens.box}
+          onBox={(box, h) => setLens({ box, h })}
+          paperWidth={paperWidth}
+          paperHeight={paperHeight}
+          paperStyle={{ backgroundColor: paperColor, ...(photoBg ? {} : templateBackground(page.template, paperColor, paperWidth)) }}
+          photoUrl={photoBg ? photoUrl : null}
+          onClose={() => setLens(null)}
+          canvas={{
+            annotations: inkAnnotations,
+            tool,
+            color: activeColor,
+            width: activeWidth,
+            onCreateStroke: (data) => onCreateAnnotation({ type: 'stroke', data }),
+            onCreateShape: (data) => onCreateAnnotation({ type: 'shape', data }),
+            onDelete: onDeleteAnnotation,
+            onReplace: onReplaceAnnotations,
+            onMove: onMoveAnnotations,
+            pageIsDark: paperIsDark,
+            eraserSize,
+          }}
+        />
+      )}
       {(cardNote || (cardQ && cardQ.pageId === page.id)) && (
         <div data-flashcard-pill className="fixed left-1/2 top-20 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[#7C83FF]/30 bg-white/95 dark:bg-[#171821]/95 px-3 py-2 text-xs shadow-lift backdrop-blur">
           <GraduationCap size={14} className="shrink-0 text-[#7C83FF]" />

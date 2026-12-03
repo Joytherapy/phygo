@@ -119,7 +119,7 @@ function drawStroke(ctx: CanvasRenderingContext2D, d: StrokeData, H: number, k: 
     if (pressured && isRepeat(d.points, i)) return
     input.push([p[0] * W, p[1] * H, p[2] ?? 0.5])
   })
-  const path = outlineToPath(getStroke(input, strokeOptions(d.width * k, pressured, true)))
+  const path = outlineToPath(getStroke(input, strokeOptions(d.width * k, pressured, true, d.tool === 'highlighter' ? 'fountain' : d.pen ?? 'fountain')))
   if (!path) return
   ctx.save()
   ctx.fillStyle = d.color

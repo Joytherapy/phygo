@@ -1,7 +1,26 @@
 // Ink outlines shared by the page (AnnotationCanvas) and the PDF export:
 // perfect-freehand options and its outline as an SVG path.
 
-export function strokeOptions(width: number, pressured: boolean, last: boolean) {
+export type PenType = 'fountain' | 'ball' | 'brush'
+
+export function strokeOptions(width: number, pressured: boolean, last: boolean, pen: PenType = 'fountain') {
+  if (pen === 'ball') {
+    // Ballpoint: a hint of pressure, even line.
+    return { size: width * 1.15, thinning: pressured ? 0.15 : 0, smoothing: 0.6, streamline: 0.35, simulatePressure: false, last }
+  }
+  if (pen === 'brush') {
+    // Brush: strong pressure and tapered ends (mouse or finger: even and thick).
+    return {
+      size: width * 2.4,
+      thinning: 0.8,
+      smoothing: 0.7,
+      streamline: 0.4,
+      simulatePressure: false,
+      start: { taper: width * 6, cap: true },
+      end: { taper: width * 8, cap: true },
+      last,
+    }
+  }
   return pressured
     ? { size: width * 1.7, thinning: 0.55, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
     : { size: width, thinning: 0, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
