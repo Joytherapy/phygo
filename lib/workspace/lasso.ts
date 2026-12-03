@@ -139,3 +139,56 @@ export function moveAnnotationData(a: WorkspaceAnnotation, dx: number, dy: numbe
 export function moveLimits(b: Bounds) {
   return { minDx: -b.minX, maxDx: 1 - b.maxX, minDy: -b.minY, maxDy: 1 - b.maxY }
 }
+
+// Text notes start at this size when they carry none (see TextAnnotationLayer).
+const TEXT_FONT_SIZE = 14
+const TEXT_BOX_WIDTH = 0.26
+
+/**
+ * The annotation's data scaled by `s` around the point (ox, oy), as if the
+ * page were zoomed there: positions move away from (or towards) it, and
+ * sizes (ink width, note box and font, image width) grow with it.
+ */
+export function scaleAnnotationData(a: WorkspaceAnnotation, ox: number, oy: number, s: number): MovableData {
+  const sx = (x: number) => r5(ox + (x - ox) * s)
+  const sy = (y: number) => r5(oy + (y - oy) * s)
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  if (a.type === 'text') {
+    const d = a.data as TextAnnotationData
+    return {
+      ...d,
+      x: sx(d.x),
+      y: sy(d.y),
+      width: r5((d.width ?? TEXT_BOX_WIDTH) * s),
+      ...(d.height !== undefined ? { height: r5(d.height * s) } : {}),
+      fontSize: r2((d.fontSize ?? TEXT_FONT_SIZE) * s),
+    }
+  }
+  if (a.type === 'image') {
+    const d = a.data as ImageAnnotationData
+    return { ...d, x: sx(d.x), y: sy(d.y), width: r5(d.width * s) }
+  }
+  if (a.type === 'shape') {
+    const d = a.data as ShapeAnnotationData
+    return { ...d, x1: sx(d.x1), y1: sy(d.y1), x2: sx(d.x2), y2: sy(d.y2), width: r2(d.width * s) }
+  }
+  const d = a.data as StrokeData
+  return {
+    ...d,
+    width: r2(d.width * s),
+    points: d.points.map((p): [number, number, number?] => (p.length > 2 && p[2] !== undefined ? [sx(p[0]), sy(p[1]), p[2]] : [sx(p[0]), sy(p[1])])),
+  }
+}
+
+/**
+ * How much a selection may be scaled from its top-left corner: it stays on
+ * the page, and does not shrink below `minPx` on screen (page `w` x `h` px).
+ */
+export function scaleLimits(b: Bounds, w: number, h: number, minPx = 16) {
+  const bw = b.maxX - b.minX
+  const bh = b.maxY - b.minY
+  const max = Math.min(bw > 0 ? (1 - b.minX) / bw : Infinity, bh > 0 ? (1 - b.minY) / bh : Infinity, 8)
+  const sizePx = Math.max(bw * w, bh * h)
+  const min = sizePx > 0 ? Math.min(1, minPx / sizePx) : 1
+  return { min, max: Math.max(1, max) }
+}

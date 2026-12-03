@@ -56,8 +56,10 @@ import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
-import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
+import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
+const SEL_PAD = 8 // px between the selection and its box
+const HANDLE_HIT_PX = 24 // reach of the resize handle for a fingertip
 const MIN_DRAG = 0.004 // shapes: ignore near-zero drags (normalized units)
 const DRAWING_TOOLS: AnnotationTool[] = ['pen', 'highlighter', 'line', 'rect', 'ellipse']
 const FREEHAND_TOOLS: AnnotationTool[] = ['pen', 'highlighter']
@@ -242,7 +244,18 @@ type ReplaceAdd =
 const boxSelector = (id: string) => `[data-image-id="${id}"], [data-text-id="${id}"]`
 
 type LassoGesture = { kind: 'lasso'; pointerId: number; pointerType: string; points: Point[] }
-type MoveGesture = { kind: 'move'; pointerId: number; pointerType: string; start: Point; dx: number; dy: number; limits: { minDx: number; maxDx: number; minDy: number; maxDy: number } }
+type MoveGesture = {
+  kind: 'move'
+  pointerId: number
+  pointerType: string
+  start: Point
+  dx: number
+  dy: number
+  limits: { minDx: number; maxDx: number; minDy: number; maxDy: number }
+  /** Set when the gesture started on the resize handle: the selection is
+   *  scaled by `s` around its top-left corner instead of moved. */
+  scale?: { ox: number; oy: number; s: number; min: number; max: number; centres: Map<string, { x: number; y: number }> }
+}
 type PanGesture = { kind: 'pan'; pointerId: number; el: HTMLElement; lastX: number; lastY: number; samples: Array<{ t: number; x: number; y: number }> }
 
 export default function AnnotationCanvas({
@@ -299,7 +312,7 @@ export default function AnnotationCanvas({
   const lassoRef = useRef<LassoGesture | null>(null)
   const moveRef = useRef<MoveGesture | null>(null)
   const lassoPathRef = useRef<SVGPathElement>(null)
-  const selectionBoxRef = useRef<SVGRectElement>(null)
+  const selectionBoxRef = useRef<SVGGElement>(null)
   const selectionBarRef = useRef<HTMLDivElement>(null)
   const movedPendingRef = useRef(false)
   const [selected, setSelected] = useState<string[]>([])
@@ -352,6 +365,25 @@ export default function AnnotationCanvas({
     }
     return out
   }
+  /** On-screen centres (px, page coordinates) of the selected notes and images. */
+  const boxCentres = () => {
+    const out = new Map<string, { x: number; y: number }>()
+    const svg = svgRef.current
+    const paper = svg?.parentElement
+    const r = svg?.getBoundingClientRect()
+    if (!paper || !r) return out
+    const zoom = r.width / (sizeRef.current.w || r.width)
+    const set = new Set(propsRef.current.selected)
+    for (const a of propsRef.current.selectable) {
+      if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      if (!el) continue
+      const q = el.getBoundingClientRect()
+      out.set(a.id, { x: (q.left + q.width / 2 - r.left) / zoom, y: (q.top + q.height / 2 - r.top) / zoom })
+    }
+    return out
+  }
+
   const boundsOfSelection = () => {
     const p = propsRef.current
     return p.selected.length ? selectionBounds(p.selectable, p.selected, measureBoxes(p.selected)) : null
@@ -714,8 +746,10 @@ export default function AnnotationCanvas({
     setSelected(g.points.length < 3 || areaPx < 100 ? [] : lassoSelect(propsRef.current.selectable, g.points, measureBoxes()))
   }
 
-  /** Shifts the selected ink on screen while it is dragged (no re-render). */
-  const setMoveTransform = (dxPx: number, dyPx: number) => {
+  /** Shifts (or scales, see MoveGesture.scale) the selected ink on screen
+   *  while it is dragged (no re-render). */
+  const setMoveTransform = (dxPx: number, dyPx: number, sc?: { s: number; oxPx: number; oyPx: number; centres: Map<string, { x: number; y: number }> }) => {
+    if (sc && sc.s !== 1) return setScaleTransform(sc.s, sc.oxPx, sc.oyPx, sc.centres)
     const t = dxPx || dyPx ? `translate(${dxPx.toFixed(2)} ${dyPx.toFixed(2)})` : null
     const { annotations: anns, selectable, selected: sel } = propsRef.current
     const set = new Set(sel)
@@ -733,8 +767,49 @@ export default function AnnotationCanvas({
     for (const a of selectable) {
       if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
       const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
-      if (el) el.style.translate = t ? `${dxPx.toFixed(2)}px ${dyPx.toFixed(2)}px` : ''
+      if (el) {
+        el.style.translate = t ? `${dxPx.toFixed(2)}px ${dyPx.toFixed(2)}px` : ''
+        el.style.scale = ''
+      }
     }
+  }
+
+  /** The selection scaled by `s` around (oxPx, oyPx), on screen only. Text
+   *  notes and images grow around their own centre (CSS `scale`, which keeps
+   *  an image's rotation) and are shifted so that centre lands where the
+   *  scaling puts it. */
+  const setScaleTransform = (s: number, oxPx: number, oyPx: number, centres: Map<string, { x: number; y: number }>) => {
+    const t = `matrix(${s.toFixed(4)} 0 0 ${s.toFixed(4)} ${(oxPx * (1 - s)).toFixed(2)} ${(oyPx * (1 - s)).toFixed(2)})`
+    const { annotations: anns, selectable, selected: sel } = propsRef.current
+    const set = new Set(sel)
+    const els: Array<Element | null> = anns.filter((a) => set.has(a.id)).map((a) => annotationElRefs.current.get(keyOf(a)) ?? null)
+    els.push(selectionBoxRef.current)
+    for (const el of els) el?.setAttribute('transform', t)
+    const paper = svgRef.current?.parentElement
+    if (!paper) return
+    for (const a of selectable) {
+      if ((a.type !== 'text' && a.type !== 'image') || !set.has(a.id)) continue
+      const el = paper.querySelector(boxSelector(a.id)) as HTMLElement | null
+      const c = centres.get(a.id)
+      if (!el || !c) continue
+      el.style.translate = `${((s - 1) * (c.x - oxPx)).toFixed(2)}px ${((s - 1) * (c.y - oyPx)).toFixed(2)}px`
+      el.style.scale = s.toFixed(4)
+    }
+  }
+
+  /** Where the resize handle is (normalized), for the selection box `b`. */
+  const handleAt = (b: { maxX: number; maxY: number }) => {
+    const { w, h } = sizeRef.current
+    return w && h ? { x: b.maxX + SEL_PAD / w, y: b.maxY + SEL_PAD / h } : null
+  }
+  const onHandle = (n: Point): boolean => {
+    const p = propsRef.current
+    if (p.tool !== 'lasso' || !p.selected.length || !p.onMove) return false
+    const b = boundsOfSelection()
+    const r = rectRef.current
+    const h = b && handleAt(b)
+    if (!h || !r) return false
+    return Math.hypot((n.x - h.x) * r.width, (n.y - h.y) * r.height) <= HANDLE_HIT_PX
   }
 
   const endMove = (save: boolean) => {
@@ -744,13 +819,16 @@ export default function AnnotationCanvas({
     if (selectionBarRef.current) selectionBarRef.current.style.visibility = ''
     if (!g) return
     const p = propsRef.current
-    const movedPx = Math.hypot(g.dx * sizeRef.current.w, g.dy * sizeRef.current.h)
+    const movedPx = g.scale ? Math.abs(g.scale.s - 1) * 100 : Math.hypot(g.dx * sizeRef.current.w, g.dy * sizeRef.current.h)
     if (!save || movedPx < 1 || !p.onMove) {
       setMoveTransform(0, 0)
       return
     }
     const set = new Set(p.selected)
-    const updates = p.selectable.filter((a) => set.has(a.id)).map((a) => ({ id: a.id, data: moveAnnotationData(a, g.dx, g.dy) }))
+    const sc = g.scale
+    const updates = p.selectable
+      .filter((a) => set.has(a.id))
+      .map((a) => ({ id: a.id, data: sc ? scaleAnnotationData(a, sc.ox, sc.oy, sc.s) : moveAnnotationData(a, g.dx, g.dy) }))
     // The shift stays on screen until the moved ink has rendered (no jump back).
     movedPendingRef.current = true
     p.onMove(updates)
@@ -765,7 +843,7 @@ export default function AnnotationCanvas({
     if (!b || !r) return false
     const padX = 16 / r.width
     const padY = 16 / r.height
-    return n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY
+    return (n.x >= b.minX - padX && n.x <= b.maxX + padX && n.y >= b.minY - padY && n.y <= b.maxY + padY) || onHandle(n)
   }
 
   const deleteSelection = () => {
@@ -878,6 +956,19 @@ export default function AnnotationCanvas({
       measure()
       const n = toNorm(e.clientX, e.clientY)
       if (!n) return
+      const sc = mv.scale
+      if (sc) {
+        // How far along the corner's diagonal the finger is, as a ratio.
+        const { w, h } = sizeRef.current
+        const dX = (mv.start.x - sc.ox) * w
+        const dY = (mv.start.y - sc.oy) * h
+        const len2 = dX * dX + dY * dY
+        if (len2 < 1) return
+        const t = (((n.x - sc.ox) * w) * dX + ((n.y - sc.oy) * h) * dY) / len2
+        sc.s = Math.min(sc.max, Math.max(sc.min, t))
+        setMoveTransform(0, 0, { s: sc.s, oxPx: sc.ox * w, oyPx: sc.oy * h, centres: sc.centres })
+        return
+      }
       mv.dx = Math.min(mv.limits.maxDx, Math.max(mv.limits.minDx, n.x - mv.start.x))
       mv.dy = Math.min(mv.limits.maxDy, Math.max(mv.limits.minDy, n.y - mv.start.y))
       setMoveTransform(mv.dx * sizeRef.current.w, mv.dy * sizeRef.current.h)
@@ -1026,7 +1117,21 @@ export default function AnnotationCanvas({
 
     if (p.tool === 'lasso') {
       const b = boundsOfSelection()
-      if (b && onSelection(n)) {
+      if (b && onHandle(n)) {
+        // The corner handle: scale the selection from its top-left corner.
+        const { min, max } = scaleLimits(b, sizeRef.current.w, sizeRef.current.h)
+        moveRef.current = {
+          kind: 'move',
+          pointerId: e.pointerId,
+          pointerType: type,
+          start: handleAt(b) ?? n,
+          dx: 0,
+          dy: 0,
+          limits: moveLimits(b),
+          scale: { ox: b.minX, oy: b.minY, s: 1, min, max, centres: boxCentres() },
+        }
+        if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'
+      } else if (b && onSelection(n)) {
         // Inside the selection: drag it.
         moveRef.current = { kind: 'move', pointerId: e.pointerId, pointerType: type, start: n, dx: 0, dy: 0, limits: moveLimits(b) }
         if (selectionBarRef.current) selectionBarRef.current.style.visibility = 'hidden'
@@ -1197,7 +1302,6 @@ export default function AnnotationCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotations, pageIsDark, size])
 
-  const SEL_PAD = 8
   const selBox =
     lassoActive && selectedBounds && size.w > 0
       ? {
@@ -1253,8 +1357,8 @@ export default function AnnotationCanvas({
           />
         )}
         {selBox && (
+          <g ref={selectionBoxRef} style={{ pointerEvents: 'none' }}>
           <rect
-            ref={selectionBoxRef}
             data-lasso-selection
             x={selBox.x}
             y={selBox.y}
@@ -1265,8 +1369,12 @@ export default function AnnotationCanvas({
             stroke="#7C83FF"
             strokeWidth={1.25}
             strokeDasharray="5 4"
-            style={{ pointerEvents: 'none' }}
           />
+          {onMove && (
+            // Resize handle (bottom-right corner).
+            <circle data-lasso-resize cx={selBox.x + selBox.w} cy={selBox.y + selBox.h} r={8} fill="#7C83FF" stroke="#fff" strokeWidth={2} />
+          )}
+          </g>
         )}
         {eraserActive && (
           <circle
