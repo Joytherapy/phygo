@@ -26,6 +26,7 @@ import {
   Loader2,
   Bookmark,
   BookmarkCheck,
+  Download,
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -140,6 +141,7 @@ export default function NotebookPageView({
   onAddPage,
   onDuplicatePage,
   onDeletePage,
+  onExportPdf,
   notebookId,
   pages,
   onGoToPage,
@@ -167,6 +169,8 @@ export default function NotebookPageView({
   onAddPage: (opts: NewPageOptions, background?: NotebookPageBackground) => Promise<boolean>
   onDuplicatePage: () => void
   onDeletePage: () => void
+  /** Whole notebook as a PDF; resolves when the file is ready. */
+  onExportPdf?: (onProgress: (done: number, total: number) => void) => Promise<void>
   notebookId: string
   /** Every page of the notebook, in order (for the thumbnails panel). */
   pages: WorkspaceNotebookPage[]
@@ -174,6 +178,7 @@ export default function NotebookPageView({
   onReorderPages: (order: string[]) => void
 }) {
   const ui = useWorkspaceUi()
+  const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null)
   const content = (page.content || {}) as NotebookPageContent
   const photoBg = content.background // a page from a photo: the photo is the page
   const photoUrl = useSignedUrl(photoBg?.storageKey)
@@ -438,6 +443,34 @@ export default function NotebookPageView({
             onAdd={onAddPage}
             templateStyle={(t, c) => templateBackground(t, c, 120)}
           />
+          {onExportPdf && (
+            <button
+              onClick={async () => {
+                if (exporting) return
+                setExporting({ done: 0, total: pageCount })
+                try {
+                  await onExportPdf((done, total) => setExporting({ done, total }))
+                } finally {
+                  setExporting(null)
+                }
+              }}
+              aria-label={ui.reader.exportPdf}
+              title={ui.reader.exportPdf}
+              data-export-pdf
+              className="flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+            >
+              {exporting ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span className="text-[11px] tabular-nums">
+                    {exporting.done}/{exporting.total}
+                  </span>
+                </>
+              ) : (
+                <Download size={15} />
+              )}
+            </button>
+          )}
           <button
             onClick={onDuplicatePage}
             aria-label={ui.notebook.duplicatePage}

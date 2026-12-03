@@ -379,6 +379,25 @@ export default function WorkspaceNotebookPageRoute() {
     if (openId) setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === openId)))
   }
 
+  // The whole notebook as a PDF (drawn on the device, see exportNotebookPdf).
+  const handleExportPdf = async (onProgress: (done: number, total: number) => void) => {
+    if (!notebook) return
+    const { exportNotebookPdf } = await import('@/lib/workspace/exportNotebookPdf')
+    const blob = await exportNotebookPdf(
+      pages,
+      async (pageId) => (pageId === currentPage?.id ? annotations : pageCache.current.get(pageId) ?? (await loadPageAnnotations(pageId)).list),
+      onProgress
+    )
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${notebook.name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'notebook'}.pdf`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
   const handleDeletePage = async () => {
     if (!currentPage || pages.length <= 1) return
     const deletingIndex = pageIndex
@@ -461,6 +480,7 @@ export default function WorkspaceNotebookPageRoute() {
             onNextPage={() => setPageIndex((i) => Math.min(pages.length - 1, i + 1))}
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
+            onExportPdf={handleExportPdf}
             onDeletePage={handleDeletePage}
             notebookId={notebook.id}
             pages={pages}

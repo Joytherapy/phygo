@@ -51,6 +51,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { ClipboardCopy, ClipboardPaste, Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
+import { isRepeat, outlineToPath, strokeOptions } from '@/lib/workspace/inkPath'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
 import { recognizeShape, type SnappedShape } from '@/lib/workspace/shapeSnap'
@@ -90,40 +91,6 @@ function blockEvent(e: Event) {
 }
 
 // --- stroke geometry ----------------------------------------------------
-
-function strokeOptions(width: number, pressured: boolean, last: boolean) {
-  return pressured
-    ? { size: width * 1.7, thinning: 0.55, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
-    : { size: width, thinning: 0, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
-}
-
-const avg = (a: number, b: number) => (a + b) / 2
-
-// perfect-freehand outline -> SVG path (quadratic midpoint form, as in the
-// library's README).
-function outlineToPath(points: number[][]): string {
-  const len = points.length
-  if (len < 4) return ''
-  let a = points[0]
-  let b = points[1]
-  const c = points[2]
-  let d = `M${a[0].toFixed(2)},${a[1].toFixed(2)} Q${b[0].toFixed(2)},${b[1].toFixed(2)} ${avg(b[0], c[0]).toFixed(2)},${avg(b[1], c[1]).toFixed(2)} T`
-  for (let i = 2, max = len - 1; i < max; i++) {
-    a = points[i]
-    b = points[i + 1]
-    d += `${avg(a[0], b[0]).toFixed(2)},${avg(a[1], b[1]).toFixed(2)} `
-  }
-  return d + 'Z'
-}
-
-/** True when points[i] repeats one of the 32 samples before it. */
-function isRepeat(points: Array<[number, number, number?]>, i: number): boolean {
-  const [x, y] = points[i]
-  for (let j = i - 1, k = 0; j >= 0 && k < 32; j--, k++) {
-    if (points[j][0] === x && points[j][1] === y) return true
-  }
-  return false
-}
 
 function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink'>, size: Size, last = true): string {
   if (!points.length || size.w === 0) return ''
