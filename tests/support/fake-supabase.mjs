@@ -35,11 +35,12 @@ export async function startFakeSupabase({ port, tables = {}, users = {}, primary
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
-    const body = await new Promise((resolve) => {
-      let b = '';
-      req.on('data', (c) => (b += c));
-      req.on('end', () => resolve(b));
+    const raw = await new Promise((resolve) => {
+      const parts = [];
+      req.on('data', (c) => parts.push(c));
+      req.on('end', () => resolve(Buffer.concat(parts)));
     });
+    const body = raw.toString();
     state.requests.push({ method: req.method, path: url.pathname, search: url.search, auth: req.headers.authorization ?? null });
     // Browser pages (Playwright checks) call Supabase directly from another origin.
     const cors = {
@@ -111,7 +112,7 @@ export async function startFakeSupabase({ port, tables = {}, users = {}, primary
     if (objectPath && (req.method === 'POST' || req.method === 'PUT') && objectPath[1] !== 'sign') {
       if (bucketMissing(objectPath[1])) return;
       const key = `${objectPath[1]}/${decodeURIComponent(objectPath[2])}`;
-      state.storage.objects.set(key, { size: body.length, contentType: req.headers['content-type'] ?? null });
+      state.storage.objects.set(key, { size: raw.length, contentType: req.headers['content-type'] ?? null, uploaded: raw });
       return send(200, { Key: key, Id: key });
     }
     const bucketOnly = url.pathname.match(/^\/storage\/v1\/object\/([^/]+)$/);

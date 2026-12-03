@@ -49,7 +49,7 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Loader2, Palette, Trash2, Type } from 'lucide-react'
+import { Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
@@ -59,6 +59,8 @@ import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage } from '@/contexts/LanguageContext'
+import { cutImageData } from '@/lib/workspace/imageCut'
+import { uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
 import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
 const SEL_PAD = 8 // px between the selection and its box
@@ -337,6 +339,12 @@ export default function AnnotationCanvas({
   const selectionBarRef = useRef<HTMLDivElement>(null)
   const movedPendingRef = useRef(false)
   const [selected, setSelected] = useState<string[]>([])
+  // The last lasso loop, kept for what it can do besides selecting: cut out
+  // the part of an image it went round, or copy that part of a PDF page as
+  // an image (when it held nothing to select). Cleared by the next touch.
+  const [loop, setLoop] = useState<Point[] | null>(null)
+  const [snapState, setSnapState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  const [loopOnPdf, setLoopOnPdf] = useState(false)
   const ui = useWorkspaceUi()
   const { lang } = useLanguage()
   const palmIdsRef = useRef<Set<number>>(new Set())
@@ -803,7 +811,81 @@ export default function AnnotationCanvas({
     const r = rectRef.current
     const areaPx = r ? polygonArea(g.points) * r.width * r.height : 0
     // A tap (or a scribble too small to be a loop) just clears the selection.
-    setSelected(g.points.length < 3 || areaPx < 100 ? [] : lassoSelect(propsRef.current.selectable, g.points, measureBoxes()))
+    if (g.points.length < 3 || areaPx < 100) {
+      setSelected([])
+      setLoop(null)
+      return
+    }
+    setSelected(lassoSelect(propsRef.current.selectable, g.points, measureBoxes()))
+    setLoop(g.points)
+    setLoopOnPdf(!!pdfCanvas())
+    setSnapState('idle')
+  }
+
+  /** The page's own PDF rendering (react-pdf), when this canvas is over one. */
+  const pdfCanvas = () => (svgRef.current?.parentElement?.querySelector('canvas.react-pdf__Page__canvas') as HTMLCanvasElement | null) ?? null
+
+  /** The cut-out copy the loop makes of an image (only when exactly one image
+   *  is partly inside it, and nothing else is selected). */
+  const loopCut = useMemo(() => {
+    if (!loop || !size.w || !size.h) return null
+    const cuts: Array<{ id: string; data: ImageAnnotationData }> = []
+    for (const a of selectable) {
+      if (a.type !== 'image') continue
+      const data = cutImageData(a.data as ImageAnnotationData, loop, size.w, size.h)
+      if (data) cuts.push({ id: a.id, data })
+    }
+    if (cuts.length !== 1) return null
+    return liveSelected.every((id) => id === cuts[0].id) ? cuts[0] : null
+  }, [loop, selectable, size, liveSelected])
+
+  const cutLoop = () => {
+    const p = propsRef.current
+    if (!loopCut || !p.onReplace) return
+    setLoop(null)
+    setSelected(p.onReplace([], [{ type: 'image', data: loopCut.data }]))
+  }
+
+  /** "Copy as image": the part of the PDF page inside the loop's box becomes
+   *  an image on the page, right over it and selected, ready to move. */
+  const snapLoop = async () => {
+    const src = pdfCanvas()
+    if (!loop || !src || !src.width || !propsRef.current.onReplace || snapState === 'busy') return
+    let minX = 1
+    let minY = 1
+    let maxX = 0
+    let maxY = 0
+    for (const q of loop) {
+      minX = Math.min(minX, Math.max(0, q.x))
+      minY = Math.min(minY, Math.max(0, q.y))
+      maxX = Math.max(maxX, Math.min(1, q.x))
+      maxY = Math.max(maxY, Math.min(1, q.y))
+    }
+    const sw = (maxX - minX) * src.width
+    const sh = (maxY - minY) * src.height
+    if (sw < 4 || sh < 4) return
+    const k = Math.min(1, 2048 / Math.max(sw, sh))
+    const out = document.createElement('canvas')
+    out.width = Math.max(1, Math.round(sw * k))
+    out.height = Math.max(1, Math.round(sh * k))
+    const ctx = out.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(src, minX * src.width, minY * src.height, sw, sh, 0, 0, out.width, out.height)
+    setSnapState('busy')
+    const blob = await new Promise<Blob | null>((res) => out.toBlob(res, 'image/png'))
+    const up = blob ? await uploadWorkspaceImage(blob, 'png') : null
+    if (!up || 'error' in up) {
+      setSnapState('failed')
+      return
+    }
+    setSnapState('idle')
+    setLoop(null)
+    const cur = propsRef.current
+    if (!cur.onReplace) return
+    const data: ImageAnnotationData = { storageKey: up.storageKey, naturalWidth: out.width, naturalHeight: out.height, x: minX, y: minY, width: maxX - minX }
+    setSelected(cur.onReplace([], [{ type: 'image', data }]))
   }
 
   /** Shifts (or scales, see MoveGesture.scale) the selected ink on screen
@@ -1257,6 +1339,7 @@ export default function AnnotationCanvas({
 
     if (p.tool === 'lasso') {
       const b = boundsOfSelection()
+      setLoop(null) // a kept loop (see `loop`) goes with the next touch
       if (b && onHandle(n)) {
         // The corner handle: scale the selection from its top-left corner.
         const { min, max } = scaleLimits(b, sizeRef.current.w, sizeRef.current.h)
@@ -1357,6 +1440,7 @@ export default function AnnotationCanvas({
       if (lassoRef.current) endLasso(false)
       if (moveRef.current) endMove(false)
       setSelected([])
+      setLoop(null)
       panRef.current = null
       stopMomentum()
       detachWindow()
@@ -1443,6 +1527,30 @@ export default function AnnotationCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotations, pageIsDark, size])
 
+  // A loop that selected nothing: what it can still do, or a short "nothing
+  // here" that clears itself (instead of the loop just vanishing).
+  const loopOffer = lassoActive && loop && !liveSelected.length && onReplace ? { cut: !!loopCut, snap: !loopCut && loopOnPdf } : null
+  const loopEmpty = !!loopOffer && !loopOffer.cut && !loopOffer.snap
+  useEffect(() => {
+    if (!loopEmpty) return
+    const t = window.setTimeout(() => setLoop(null), 2500)
+    return () => window.clearTimeout(t)
+  }, [loopEmpty, loop])
+  const loopBox = (() => {
+    if (!loopOffer || !loop || !size.w) return null
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    for (const q of loop) {
+      x0 = Math.min(x0, q.x * size.w)
+      y0 = Math.min(y0, q.y * size.h)
+      x1 = Math.max(x1, q.x * size.w)
+      y1 = Math.max(y1, q.y * size.h)
+    }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  })()
+
   const selBox =
     lassoActive && selectedBounds && size.w > 0
       ? {
@@ -1498,6 +1606,18 @@ export default function AnnotationCanvas({
             style={{ display: 'none', pointerEvents: 'none' }}
           />
         )}
+        {loopOffer && loop && size.w > 0 && (
+          <path
+            data-lasso-kept
+            d={'M' + loop.map((q) => `${(q.x * size.w).toFixed(1)},${(q.y * size.h).toFixed(1)}`).join(' L') + ' Z'}
+            fill="rgba(124,131,255,0.08)"
+            stroke="#7C83FF"
+            strokeWidth={1.5}
+            strokeDasharray="6 4"
+            strokeLinejoin="round"
+            style={{ pointerEvents: 'none', opacity: loopEmpty ? 0.5 : 1 }}
+          />
+        )}
         {selBox && (
           <g ref={selectionBoxRef} style={{ pointerEvents: 'none' }}>
           <rect
@@ -1543,6 +1663,11 @@ export default function AnnotationCanvas({
           style={{ left: Math.max(0, selBox.x), top: selBox.y >= 48 ? selBox.y - 46 : selBox.y + selBox.h + 6, pointerEvents: 'auto' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          {loopCut && (
+            <button type="button" onClick={cutLoop} data-lasso-cut aria-label={ui.annotate.lassoCut} title={ui.annotate.lassoCut} className={barBtn}>
+              <Scissors size={16} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setPaletteOpen((o) => !o)}
@@ -1582,6 +1707,37 @@ export default function AnnotationCanvas({
           <button type="button" onClick={deleteSelection} aria-label={ui.annotate.lassoDelete} title={ui.annotate.lassoDelete} className={barBtn}>
             <Trash2 size={16} />
           </button>
+        </div>
+      )}
+      {loopOffer && loopBox && (
+        <div
+          data-lasso-offer
+          className="absolute z-30 flex items-center gap-1 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] p-0.5 shadow-lift"
+          style={{ left: Math.max(0, loopBox.x), top: loopBox.y >= 48 ? loopBox.y - 46 : loopBox.y + loopBox.h + 6, pointerEvents: 'auto' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {loopOffer.cut && (
+            <button type="button" onClick={cutLoop} data-lasso-cut className={`${barBtn} w-auto gap-1.5 px-2.5 text-sm`}>
+              <Scissors size={16} />
+              {ui.annotate.lassoCut}
+            </button>
+          )}
+          {loopOffer.snap && (
+            <button type="button" onClick={snapLoop} disabled={snapState === 'busy'} data-lasso-snap className={`${barBtn} w-auto gap-1.5 px-2.5 text-sm`}>
+              {snapState === 'busy' ? <Loader2 size={16} className="animate-spin" /> : <Crop size={16} />}
+              {snapState === 'busy' ? ui.annotate.lassoSnapBusy : ui.annotate.lassoSnap}
+            </button>
+          )}
+          {snapState === 'failed' && (
+            <span role="status" className="px-2 text-xs text-red-600 dark:text-red-400">
+              {ui.annotate.lassoSnapFailed}
+            </span>
+          )}
+          {loopEmpty && (
+            <span role="status" data-lasso-empty className="px-2.5 py-2 text-sm text-ink/70 dark:text-white/70">
+              {ui.annotate.lassoEmpty}
+            </span>
+          )}
         </div>
       )}
     </>
