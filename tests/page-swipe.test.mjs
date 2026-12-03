@@ -33,6 +33,9 @@ const skip = !playwright || !fs.existsSync(CHROMIUM) || !fs.existsSync(WORKER) ?
 const U = { id: '8f000000-0000-4000-8000-000000000001', email: 'clinician@test.invalid', email_confirmed_at: '2026-01-01T00:00:00Z', role: 'authenticated' };
 const NB = '8f100000-0000-4000-8000-000000000061';
 const P = ['8f200000-0000-4000-8000-000000000061', '8f200000-0000-4000-8000-000000000062', '8f200000-0000-4000-8000-000000000063'];
+const NB2 = '8f100000-0000-4000-8000-000000000062';
+const Q = ['8f200000-0000-4000-8000-000000000071', '8f200000-0000-4000-8000-000000000072', '8f200000-0000-4000-8000-000000000073'];
+const INK = ['#a1b2c3', '#c3b2a1', '#b2c3a1'];
 const DOC = '8f400000-0000-4000-8000-000000000061';
 const KEY = `${U.id}/tre.pdf`;
 const T = '2026-11-01T10:00:00.000Z';
@@ -63,11 +66,11 @@ before(async () => {
     primaryKeys: { workspace_annotations: 'id' },
     tables: {
       profiles: [{ id: U.id, practice_stage: 'professional', professional_status: 'verified', plan: 'free', preferred_language: 'it' }],
-      workspace_notebooks: [{ id: NB, owner_id: U.id, folder_id: null, name: 'Quaderno sintetico', starred: false, last_opened_at: T, last_page_id: P[0], created_at: T, updated_at: T, deleted_at: null }],
-      workspace_notebook_pages: P.map((id, position) => ({ id, notebook_id: NB, position, template: 'blank', content: { format: 'a4', paperColor: '#FFFFFF' }, created_at: T, updated_at: T })),
+      workspace_notebooks: [{ id: NB, owner_id: U.id, folder_id: null, name: 'Quaderno sintetico', starred: false, last_opened_at: T, last_page_id: P[0], created_at: T, updated_at: T, deleted_at: null }, { id: NB2, owner_id: U.id, folder_id: null, name: 'Quaderno veloce', starred: false, last_opened_at: T, last_page_id: Q[0], created_at: T, updated_at: T, deleted_at: null }],
+      workspace_notebook_pages: [...P.map((id, position) => ({ id, notebook_id: NB, position, template: 'blank', content: { format: 'a4', paperColor: '#FFFFFF' }, created_at: T, updated_at: T })), ...Q.map((id, position) => ({ id, notebook_id: NB2, position, template: 'blank', content: { format: 'a4', paperColor: '#FFFFFF' }, created_at: T, updated_at: T }))],
       workspace_documents: [{ id: DOC, owner_id: U.id, folder_id: null, name: 'PDF sintetico', storage_key: KEY, mime_type: 'application/pdf', size_bytes: 500, page_count: 3, starred: false, last_opened_at: T, last_page: 1, created_at: T, updated_at: T, deleted_at: null }],
       workspace_bookmarks: [],
-      workspace_annotations: [],
+      workspace_annotations: Q.map((id, i) => ({ id: `8f300000-0000-4000-8000-00000000007${i}`, owner_id: U.id, target_type: 'notebook_page', target_id: id, page_number: null, type: 'stroke', data: { tool: 'pen', color: INK[i], width: 3, points: [[0.2, 0.2, 0.5], [0.5, 0.3, 0.5], [0.7, 0.5, 0.5]] }, created_at: T, updated_at: T, deleted_at: null })),
     },
   });
   fake.state.storage.objects.set(`workspace-files/${KEY}`, { size: 500, contentType: 'application/pdf', body: pdf(3) });
@@ -88,12 +91,16 @@ async function until(check, label) {
   assert.fail(`timed out waiting for ${label}`);
 }
 
-async function open(path, ready, seenPencil = false) {
+async function open(path, ready, seenPencil = false, slowAnnotations = 0) {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 1024 }, locale: 'it-IT', hasTouch: true });
   const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
   await ctx.addCookies([{ name, value, url: app.url }]);
   if (seenPencil) await ctx.addInitScript(() => { localStorage.setItem('phygo.workspace.pencilSeen', '1'); localStorage.setItem('phygo.workspace.pencilOnly', '0'); });
   const page = await ctx.newPage();
+  if (slowAnnotations) await page.route(/\/api\/workspace\/annotations\?/, async (route) => {
+    await new Promise((r) => setTimeout(r, slowAnnotations));
+    await route.continue();
+  });
   await page.route(/pdf\.worker\.min\.mjs$/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(WORKER) }));
   await page.goto(`${app.url}${path}`);
   await page.locator(ready).first().waitFor({ timeout: 30000 });
@@ -171,6 +178,31 @@ test('fingers drawing: a swipe is ink; only-Pencil mode: it turns the page', { s
     else await swipe(500, 900);
     await until(async () => (await counter(page)) !== start, 'page turned');
     assert.equal(strokes().length, n0 + 1, 'no ink from the swipe');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('notebook: pages already seen or next door appear at once, even on a slow network', { skip }, async () => {
+  // Every annotation request takes 1.5 s; turning to a page must not wait for it.
+  const { ctx, page, swipe } = await open(`/dashboard/workspace/notebook/${NB2}`, 'svg[preserveAspectRatio="none"]', false, 1500);
+  const ink = (c) => page.evaluate((c) => document.querySelectorAll(`path[fill="${c}"]`).length, c);
+  try {
+    await until(async () => (await ink(INK[0])) === 1, 'page 1 ink');
+    await page.getByRole('button', { name: 'Seleziona', exact: true }).click();
+    await page.waitForTimeout(2000); // page 2 is readied in the background meanwhile
+    await swipe(900, 500);
+    assert.equal(await counter(page), '2 di 3');
+    assert.equal(await ink(INK[1]), 1, 'the next page shows its ink at once');
+    await swipe(500, 900);
+    assert.equal(await counter(page), '1 di 3');
+    assert.equal(await ink(INK[0]), 1, 'a page seen before shows its ink at once');
+    assert.equal(await ink(INK[1]), 0, 'and not the other page\'s ink');
+    // Written here, seen again after a round trip.
+    await page.waitForTimeout(2000);
+    await swipe(900, 500);
+    await swipe(500, 900);
+    assert.equal(await ink(INK[0]), 1);
   } finally {
     await ctx.close();
   }
