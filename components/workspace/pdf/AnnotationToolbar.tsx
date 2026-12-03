@@ -9,9 +9,16 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso, Star } from 'lucide-react'
-import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
+import { HIGHLIGHT_COLORS, HIGHLIGHT_PALETTE, PEN_COLORS, PEN_PALETTE, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
+import MoreColors from './MoreColors'
+
+/** The quick swatches, plus the current colour when it came from "More
+ *  colours" (so the colour in use always shows, selected). */
+function withCurrent(quick: readonly string[], current: string): readonly string[] {
+  return quick.some((c) => c.toLowerCase() === current.toLowerCase()) ? quick : [...quick, current]
+}
 import { setPencilOnly, usePencilMode } from '@/lib/workspace/pencilMode'
 import { setEraserMode, useEraserMode } from '@/lib/workspace/eraserMode'
 import { sameFavorite, togglePenFavorite, usePenFavorites, type PenFavorite } from '@/lib/workspace/penFavorites'
@@ -286,7 +293,7 @@ export default function AnnotationToolbar({
         <>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
-            {inkPalette.map((c) => (
+            {withCurrent(inkPalette, inkColor).map((c) => (
               <button
                 key={c}
                 onClick={() => onInkColorChange(c)}
@@ -295,6 +302,7 @@ export default function AnnotationToolbar({
                 style={{ backgroundColor: c }}
               />
             ))}
+            <MoreColors value={inkColor} colors={PEN_PALETTE} onChange={onInkColorChange} />
           </div>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
@@ -322,7 +330,7 @@ export default function AnnotationToolbar({
         <>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">
-            {HIGHLIGHT_COLORS.map((c) => (
+            {withCurrent(HIGHLIGHT_COLORS, markerColor).map((c) => (
               <button
                 key={c}
                 onClick={() => onMarkerColorChange(c)}
@@ -331,6 +339,7 @@ export default function AnnotationToolbar({
                 style={{ backgroundColor: c }}
               />
             ))}
+            <MoreColors value={markerColor} colors={HIGHLIGHT_PALETTE} onChange={onMarkerColorChange} />
           </div>
           <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
           <div className="flex items-center gap-1">

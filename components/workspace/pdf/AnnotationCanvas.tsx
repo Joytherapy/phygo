@@ -1679,7 +1679,7 @@ export default function AnnotationCanvas({
             <Palette size={16} />
           </button>
           {paletteOpen &&
-            (pageIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS).map((c) => (
+            ((q: readonly string[]) => (q.some((c) => c.toLowerCase() === color.toLowerCase()) ? q : [...q, color]))(pageIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS).map((c) => (
               <button key={c} type="button" onClick={() => recolorSelection(c)} aria-label={`${ui.annotate.lassoColor} ${c}`} data-lasso-color={c} className="flex h-9 w-7 items-center justify-center">
                 <span className="h-5 w-5 rounded-full ring-1 ring-black/15 dark:ring-white/20" style={{ background: c }} />
               </button>

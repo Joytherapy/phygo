@@ -6,12 +6,14 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import WorkspaceShell from '@/components/workspace/WorkspaceShell'
 import ErrorState from '@/components/workspace/ErrorState'
 import NotebookPageView, { type NotebookCreatableAnnotation } from '@/components/workspace/notebook/NotebookPageView'
+import type { NewPageOptions } from '@/components/workspace/notebook/NewPageMenu'
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useAskContextLabel } from '@/contexts/AskContext'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
 import type {
+  ImageAnnotationData,
   NotebookPageFormat,
   NotebookPageTemplate,
   TextAnnotationData,
@@ -269,20 +271,26 @@ export default function WorkspaceNotebookPageRoute() {
   // reconciling position shifts client-side — the pages list per notebook
   // is realistically dozens of rows, not worth the bug surface of hand
   // rolling that logic in two places (server + client).
-  const handleAddPage = async () => {
-    if (!currentPage) return
+  // New page with the chosen format, template and paper (see NewPageMenu);
+  // "page from a photo" also puts the photo on it, through the save queue
+  // (so it shows at once when the page opens, even before it reaches the
+  // server).
+  const handleAddPage = async (opts: NewPageOptions, image?: ImageAnnotationData): Promise<boolean> => {
+    if (!currentPage) return false
     const res = await fetch(`/api/workspace/notebooks/${params.id}/pages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ after_position: currentPage.position, template: currentPage.template, format: (currentPage.content as any)?.format, paper_color: (currentPage.content as any)?.paperColor }),
-    })
+      body: JSON.stringify({ after_position: currentPage.position, template: opts.template, format: opts.format, paper_color: opts.paperColor }),
+    }).catch(() => null)
+    if (!res?.ok) return false
     const json = await res.json()
-    if (!res.ok) return
+    if (image) queueCreate(newRow({ type: 'image', data: image }, json.page.id))
     const pagesRes = await fetch(`/api/workspace/notebooks/${params.id}`)
     const pagesJson = await pagesRes.json()
     const freshPages: WorkspaceNotebookPage[] = pagesJson.pages || []
     setPages(freshPages)
     setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === json.page.id)))
+    return true
   }
 
   const handleDuplicatePage = async () => {

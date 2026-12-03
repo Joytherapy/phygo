@@ -18,7 +18,6 @@ import {
   ChevronLeft,
   LayoutGrid,
   ChevronRight,
-  Plus,
   Copy,
   Trash2,
   Settings2,
@@ -51,6 +50,7 @@ import TextAnnotationLayer, { DEFAULT_FONT_SIZE } from '../pdf/TextAnnotationLay
 import ImageAnnotationLayer from '../pdf/ImageAnnotationLayer'
 import NoteSelectionPopup from './NoteSelectionPopup'
 import PageThumbnails from './PageThumbnails'
+import NewPageMenu, { type NewPageOptions } from './NewPageMenu'
 
 export type NotebookCreatableAnnotation =
   | { type: 'stroke'; data: StrokeData }
@@ -68,18 +68,33 @@ const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
 
-function templateBackground(template: NotebookPageTemplate, paperColor: string): string | undefined {
-  const line = isDarkColor(paperColor) ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)'
+/**
+ * The paper's ruling (ruled, grid, dotted), as a CSS background. Faint
+ * hairlines as in GoodNotes (field test, Dec 2026: the grid was too
+ * strong). The spacing is a share of the paper's width, so the lines fall
+ * at the same place under the ink on every screen size and zoom.
+ */
+export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string } {
+  const dark = isDarkColor(paperColor)
+  const line = dark ? 'rgba(255,255,255,0.10)' : 'rgba(30,58,138,0.085)'
+  const dot = dark ? 'rgba(255,255,255,0.22)' : 'rgba(30,41,59,0.22)'
+  const px = (n: number) => `${Math.max(2, n).toFixed(2)}px`
   if (template === 'ruled') {
-    return `repeating-linear-gradient(to bottom, transparent 0, transparent 31px, ${line} 31px, ${line} 32px)`
+    const s = paperWidth * 0.036 // ~7.5 mm on A4
+    return { backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`, backgroundSize: `100% ${px(s)}` }
   }
   if (template === 'grid') {
-    return `repeating-linear-gradient(to bottom, transparent 0, transparent 23px, ${line} 23px, ${line} 24px), repeating-linear-gradient(to right, transparent 0, transparent 23px, ${line} 23px, ${line} 24px)`
+    const s = paperWidth * 0.03 // ~6 mm on A4
+    return {
+      backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px)), linear-gradient(to right, transparent calc(100% - 1px), ${line} calc(100% - 1px))`,
+      backgroundSize: `${px(s)} ${px(s)}`,
+    }
   }
   if (template === 'dotted') {
-    return `radial-gradient(${line} 1px, transparent 1.5px)`
+    const s = paperWidth * 0.03
+    return { backgroundImage: `radial-gradient(circle, ${dot} 0.9px, transparent 1.3px)`, backgroundSize: `${px(s)} ${px(s)}` }
   }
-  return undefined
+  return {}
 }
 
 export default function NotebookPageView({
@@ -127,7 +142,7 @@ export default function NotebookPageView({
   onRedo: () => void
   onPrevPage: () => void
   onNextPage: () => void
-  onAddPage: () => void
+  onAddPage: (opts: NewPageOptions, image?: ImageAnnotationData) => Promise<boolean>
   onDuplicatePage: () => void
   onDeletePage: () => void
   notebookId: string
@@ -371,14 +386,11 @@ export default function NotebookPageView({
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            onClick={onAddPage}
-            aria-label={ui.notebook.newPage}
-            title={ui.notebook.newPage}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <Plus size={15} />
-          </button>
+          <NewPageMenu
+            current={{ template: page.template, format, paperColor }}
+            onAdd={onAddPage}
+            templateStyle={(t, c) => templateBackground(t, c, 120)}
+          />
           <button
             onClick={onDuplicatePage}
             aria-label={ui.notebook.duplicatePage}
@@ -475,7 +487,7 @@ export default function NotebookPageView({
                         className={`flex-1 h-7 rounded-lg border transition-colors ${
                           page.template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
                         }`}
-                        style={{ backgroundColor: paperColor, backgroundImage: templateBackground(t, paperColor), backgroundSize: t === 'grid' ? '8px 8px' : t === 'dotted' ? '8px 8px' : undefined }}
+                        style={{ backgroundColor: paperColor, ...templateBackground(t, paperColor, 300) }}
                       />
                     ))}
                   </div>
@@ -559,7 +571,7 @@ export default function NotebookPageView({
             transform: zoom !== 1 ? `scale(${zoom})` : undefined,
             transformOrigin: '0 0',
             backgroundColor: paperColor,
-            backgroundImage: templateBackground(page.template, paperColor),
+            ...templateBackground(page.template, paperColor, paperWidth),
             userSelect: 'none',
             WebkitUserSelect: 'none',
             WebkitTouchCallout: 'none',
