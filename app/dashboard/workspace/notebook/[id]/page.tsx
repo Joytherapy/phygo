@@ -10,6 +10,7 @@ import type { NewPageOptions } from '@/components/workspace/notebook/NewPageMenu
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useAskContextLabel } from '@/contexts/AskContext'
+import { useLanguage } from '@/contexts/LanguageContext'
 import { signedUrlFor } from '@/lib/workspace/signedUrl'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
@@ -115,6 +116,7 @@ export default function WorkspaceNotebookPageRoute() {
   // elsewhere. Only a page never loaded shows the spinner.
   const pageCache = useRef(new Map<string, WorkspaceAnnotation[]>())
   const switchedFrom = useRef<WorkspaceAnnotation[] | null>(null)
+  const leftPage = useRef<WorkspaceNotebookPage | null>(null)
   const loadPageAnnotations = useCallback(
     async (pageId: string): Promise<{ list: WorkspaceAnnotation[]; fromServer: boolean }> => {
       const [server, pending] = await Promise.all([
@@ -140,6 +142,10 @@ export default function WorkspaceNotebookPageRoute() {
     // What is on screen now belongs to the previous page: never cache it
     // under this one (see the effect below).
     switchedFrom.current = annotations
+    // Leaving a page: make its new writing searchable now.
+    const left = leftPage.current
+    if (left && left.id !== pageId && annotations.length && annotations.every((a) => a.target_id === left.id)) indexInk(left, annotations)
+    leftPage.current = currentPage
     // Cleared (or swapped for the cached copy) synchronously — otherwise the
     // new page renders for a moment with the PREVIOUS page's annotations.
     setAnnotations(cached ?? [])
@@ -176,6 +182,44 @@ export default function WorkspaceNotebookPageRoute() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.id, userId])
+
+  // Handwriting search (GoodNotes-style): when a page's ink changed, a
+  // picture of it is read as text and kept on the page, where the Workspace
+  // search finds it. Sent a few seconds after the writing stops, or when the
+  // student leaves the page; only pages whose ink changed.
+  const { lang } = useLanguage()
+  const inkSent = useRef(new Map<string, string>()) // page id -> ink hash sent
+  const indexInk = useCallback(
+    async (page: WorkspaceNotebookPage, list: WorkspaceAnnotation[]) => {
+      const { inkHash, renderInkPng } = await import('@/lib/workspace/exportNotebookPdf')
+      const hash = inkHash(list)
+      const stored = ((page.content as Record<string, unknown>)?.inkText as { hash?: string } | undefined)?.hash
+      if (hash === stored || inkSent.current.get(page.id) === hash) return
+      if (!stored && hash.startsWith('v1-0-')) return // never had ink, still none
+      inkSent.current.set(page.id, hash)
+      const image = renderInkPng(page, list)
+      const res = await fetch(`/api/workspace/notebooks/${params.id}/pages/${page.id}/ink-text`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hash, image: image ?? undefined, language: lang }),
+      }).catch(() => null)
+      const json = res?.ok ? await res.json().catch(() => null) : null
+      if (!json) {
+        inkSent.current.delete(page.id) // try again next time
+        return
+      }
+      setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, content: { ...p.content, inkText: { text: json.text, hash } } } : p)))
+    },
+    [params.id, lang]
+  )
+  useEffect(() => {
+    if (!currentPage || pageLoading) return
+    if (annotations.some((a) => a.target_id !== currentPage.id)) return
+    const page = currentPage
+    const list = annotations
+    const t = window.setTimeout(() => indexInk(page, list), 6000)
+    return () => window.clearTimeout(t)
+  }, [annotations, currentPage, pageLoading, indexInk])
 
   // The current page's annotations, as they change, are its cached copy.
   useEffect(() => {

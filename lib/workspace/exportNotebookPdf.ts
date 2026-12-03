@@ -233,3 +233,50 @@ export async function exportNotebookPdf(
   }
   return doc!.output('blob')
 }
+
+/** A short id for a page's ink (strokes and shapes): changes when the ink does. */
+export function inkHash(annotations: WorkspaceAnnotation[]): string {
+  const ink = annotations.filter((a) => !a.deleted_at && (a.type === 'stroke' || a.type === 'shape')).sort((a, b) => (a.id < b.id ? -1 : 1))
+  let h = 5381
+  const feed = (s: string) => {
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
+  }
+  for (const a of ink) {
+    feed(a.id)
+    if (a.type === 'stroke') {
+      const p = (a.data as StrokeData).points || []
+      feed(`${p.length}:${p[0]?.[0]},${p[0]?.[1]}:${p[p.length - 1]?.[0]},${p[p.length - 1]?.[1]}`)
+    } else {
+      const d = a.data as ShapeAnnotationData
+      feed(`${d.kind}:${d.x1},${d.y1},${d.x2},${d.y2}`)
+    }
+  }
+  return `v1-${ink.length}-${(h >>> 0).toString(36)}`
+}
+
+/** The page's handwriting alone, dark on white, for reading it as text
+ *  (search). Null when the page has no ink. Highlighter marks are left out. */
+export function renderInkPng(page: WorkspaceNotebookPage, annotations: WorkspaceAnnotation[]): string | null {
+  const ink = annotations.filter((a) => !a.deleted_at && ((a.type === 'stroke' && (a.data as StrokeData).tool !== 'highlighter') || a.type === 'shape'))
+  if (!ink.length) return null
+  const content = (page.content || {}) as NotebookPageContent
+  const H = Math.round(W / notebookPageRatio(content))
+  const k = W / REF_W
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, W, H)
+  for (const a of ink) {
+    if (a.type === 'stroke') drawStroke(ctx, { ...(a.data as StrokeData), color: '#111111' }, H, k)
+    else drawShape(ctx, { ...(a.data as ShapeAnnotationData), color: '#111111' }, H, k)
+  }
+  // Read at most ~1024 px wide (enough for handwriting, small to send).
+  const scale = Math.min(1, 1024 / W)
+  const out = document.createElement('canvas')
+  out.width = Math.round(W * scale)
+  out.height = Math.round(H * scale)
+  out.getContext('2d')!.drawImage(canvas, 0, 0, out.width, out.height)
+  return out.toDataURL('image/png')
+}
