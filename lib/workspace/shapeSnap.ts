@@ -8,6 +8,8 @@ export type SnappedShape =
   | { kind: 'rect' | 'ellipse'; x1: number; y1: number; x2: number; y2: number }
 
 const MIN_LENGTH_PX = 30 // shorter strokes (a dot, a tick) are left alone
+const MIN_LINE_PX = 40 // a held "1" or "l" is a letter, not a line
+const MIN_CLOSED_SIDE_PX = 24 // smaller loops are handwriting (o, 0, a)
 
 function pathLength(pts: PxPoint[]) {
   let s = 0
@@ -34,7 +36,7 @@ export function recognizeShape(pts: PxPoint[]): SnappedShape | null {
 
   // A line: no point strays far from the segment between the two ends, and
   // the pen did not double back (the path is about as long as the segment).
-  if (chord > MIN_LENGTH_PX && length < chord * 1.15) {
+  if (chord >= MIN_LINE_PX && length < chord * 1.15) {
     const tol = Math.max(6, chord * 0.06)
     if (pts.every((p) => distToSegment(p, first, last) <= tol)) return { kind: 'line', x1: first.x, y1: first.y, x2: last.x, y2: last.y }
   }
@@ -52,7 +54,9 @@ export function recognizeShape(pts: PxPoint[]): SnappedShape | null {
   }
   const w = maxX - minX
   const h = maxY - minY
-  if (Math.min(w, h) < 12) return null
+  // A letter (an "o", a "0") held at its end is not a shape: closed
+  // shapes need some size on both sides.
+  if (Math.min(w, h) < MIN_CLOSED_SIDE_PX) return null
   const diag = Math.hypot(w, h)
   if (chord > Math.max(24, diag * 0.25)) return null // left open: not a shape
   if (length < (w + h) * 1.4) return null // too little path to go round it

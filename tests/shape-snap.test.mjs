@@ -50,6 +50,11 @@ test('what is not a shape stays as written', () => {
   // A triangle: neither a box nor an ellipse.
   const tri = [...segment({ x: 200, y: 100 }, { x: 320, y: 300 }), ...segment({ x: 320, y: 300 }, { x: 80, y: 300 }), ...segment({ x: 80, y: 300 }, { x: 198, y: 104 })];
   assert.equal(recognizeShape(wobble(tri, 2)), null, 'triangle');
+  // Handwritten "o" and "0" (about 16-20 px), held: still letters.
+  assert.equal(recognizeShape(wobble(ellipse(100, 100, 8, 8), 1)), null, 'o');
+  assert.equal(recognizeShape(wobble(ellipse(100, 100, 7, 10), 1)), null, '0');
+  // A handwritten "1", held.
+  assert.equal(recognizeShape(wobble(segment({ x: 50, y: 50 }, { x: 53, y: 82 }, 10), 0.5)), null, '1');
   // Tiny stroke.
   assert.equal(recognizeShape(segment({ x: 10, y: 10 }, { x: 25, y: 12 }, 8)), null, 'tiny');
 });
