@@ -131,6 +131,13 @@ test('browser: record with a pause while writing, stop, play from the mark, spee
     // supabase-js sends a Blob as a form; the audio type is on its part.
     assert.match(String(obj.contentType) + obj.uploaded.subarray(0, 400).toString('latin1'), /audio\/(webm|mp4|ogg)/);
     await bar.waitFor({ state: 'detached' });
+    // Serve the audio bytes themselves (the fake keeps the raw form upload).
+    const raw = obj.uploaded;
+    const at0 = raw.toString('latin1').search(/Content-Type: audio\//i);
+    const head = raw.indexOf('\r\n\r\n', at0);
+    const end = raw.lastIndexOf('\r\n--');
+    const type = /Content-Type: (audio\/[^\r;]+)/i.exec(raw.subarray(at0, head).toString('latin1'))[1];
+    fake.state.storage.objects.set(`workspace-files/${rec.storageKey}`, { ...obj, body: raw.subarray(head + 4, end), contentType: type });
 
     await pg.locator('[data-lecture-audio]').click();
     await menu.locator(`[data-recording="${rec.id}"] [data-recording-play]`).click();
@@ -148,9 +155,13 @@ test('browser: record with a pause while writing, stop, play from the mark, spee
     await player.locator('[data-player-speed]').click();
     assert.equal(await player.locator('[data-player-speed]').innerText(), '1.5×');
     assert.equal(await player.locator('audio').evaluate((a) => a.playbackRate), 1.5);
+    // It plays.
+    await player.locator('[data-player-toggle]').click();
+    await until(async () => (await player.locator('audio').evaluate((a) => a.currentTime)) > 0.3, 'audio playing');
+    assert.doesNotMatch(await player.textContent(), /Non riesco/);
     // On another page: no marks, a hint where to look.
     await pg.locator('button[aria-label="Previous page"]').click();
-    await until(async () => /pagina dove hai registrato/.test(await player.innerText()), `other-page hint: ${await player.innerText()} / ${await pg.locator("text=/ di /").first().innerText().catch(() => "?")}`);
+    await until(async () => /pagina dove hai registrato/.test(await player.textContent()), 'other-page hint');
     await player.locator('[data-player-close]').click();
 
     await pg.locator('[data-lecture-audio]').click();
