@@ -28,7 +28,7 @@ import {
 type Ink = { type: 'stroke' | 'shape' | 'image'; data: StrokeData | ShapeAnnotationData | ImageAnnotationData }
 
 const THUMB_W = 132
-const HOLD_MS = 200 // press and hold this long to lift a page (touch)
+const HOLD_MS = 160 // press and hold this long to lift a page (touch)
 const MOVE_SLOP = 12 // px a finger may wander during the hold
 const EDGE = 64 // px from the list's top or bottom where it scrolls by itself
 const MAX_SCROLL = 16 // px per frame at the very edge
@@ -131,9 +131,11 @@ export default function PageThumbnails({
   const orderRef = useRef(order)
   orderRef.current = order
   const suppressClickRef = useRef(false)
+  const resetTransformsRef = useRef<HTMLElement[] | null>(null)
 
   // Follow page changes made elsewhere (add, duplicate, delete), except mid-drag.
   const pageKey = pages.map((p) => p.id).join(',')
+  const pageSet = pages.map((p) => p.id).sort().join(',') // reordering needs no new ink
   useEffect(() => {
     if (!pressRef.current?.active) setOrder(pages.map((p) => p.id))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,7 +152,7 @@ export default function PageThumbnails({
     return () => {
       stale = true
     }
-  }, [notebookId, pageKey, currentPageId])
+  }, [notebookId, pageSet, currentPageId])
 
   // Keep the open page in view when the panel opens.
   useEffect(() => {
@@ -174,6 +176,11 @@ export default function PageThumbnails({
     timer: ReturnType<typeof setTimeout> | null
     touchId: number | null
     raf: number
+    /** The list as laid out when the page was lifted: ids in order, and
+     *  each page's top and height (list coordinates). */
+    slots: Array<{ id: string; el: HTMLElement; top: number; h: number }>
+    /** The lifted page's slot now (index in `slots`). */
+    to: number
   }
   const pressRef = useRef<Press | null>(null)
   const onReorderRef = useRef(onReorder)
@@ -183,45 +190,51 @@ export default function PageThumbnails({
     const list = listRef.current
     if (!list) return
 
-    // The slot for the lifted page: how many of the OTHER pages have their
-    // middle above the lifted page's centre (from the layout, offsetTop, not
-    // from what is drawn, since gliding pages are transformed). So a page
-    // makes way only once the lifted one covers half of it, the same going
-    // down as going up (it used to swap as soon as a page left its own slot
-    // going down).
-    const slotOrder = (p: Press): string[] => {
+    // While a page is lifted nothing re-renders: the other pages slide out
+    // of its way with a CSS transform (GPU only, no layout), and the new
+    // order is committed once, on drop. (It used to re-render and reorder
+    // the whole list at every crossing, which stuttered on iPad.)
+    //
+    // The slot: how many of the OTHER pages have their middle, as now shown,
+    // above the lifted page's centre. So a page makes way only once the
+    // lifted one covers half of it, the same going down as going up.
+    const gapOf = (p: Press) => {
+      const i = p.slots.findIndex((x) => x.id === p.id)
+      const next = p.slots[i + 1] ?? p.slots[i - 1]
+      if (!next) return 0
+      return next.top > p.slots[i].top ? next.top - (p.slots[i].top + p.slots[i].h) : p.slots[i].top - (next.top + next.h)
+    }
+    const shiftOf = (p: Press, i: number, to: number) => {
+      const from = p.slots.findIndex((x) => x.id === p.id)
+      const step = p.h + gapOf(p)
+      if (to > from && i > from && i <= to) return -step
+      if (to < from && i >= to && i < from) return step
+      return 0
+    }
+    const reslot = (p: Press) => {
       const r = list.getBoundingClientRect()
       const centre = p.y - p.dy + p.h / 2 - r.top + list.scrollTop
-      const others = orderRef.current.filter((id) => id !== p.id)
-      let idx = 0
-      for (const el of Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))) {
-        if (el.dataset.thumbId === p.id) continue
-        if (el.offsetTop + el.offsetHeight / 2 < centre) idx++
-      }
-      return [...others.slice(0, idx), p.id, ...others.slice(idx)]
+      const from = p.slots.findIndex((x) => x.id === p.id)
+      let to = 0
+      p.slots.forEach((x, i) => {
+        if (i === from) return
+        if (x.top + shiftOf(p, i, p.to) + x.h / 2 < centre) to++
+      })
+      if (to === p.to) return
+      p.to = to
+      p.slots.forEach((x, i) => {
+        if (i === from) return
+        x.el.style.transition = GLIDE
+        x.el.style.transform = shiftOf(p, i, to) ? `translate3d(0, ${shiftOf(p, i, to)}px, 0)` : ''
+      })
     }
-
-    // Where every page is drawn now (in list coordinates), gliding ones
-    // included, so a page that changes course mid-glide starts from where
-    // it is seen rather than jumping.
-    const snapshot = () => {
-      const r = list.getBoundingClientRect()
-      const m = new Map<string, number>()
-      list.querySelectorAll<HTMLElement>('[data-thumb-id]').forEach((el) => m.set(el.dataset.thumbId!, el.getBoundingClientRect().top - r.top + list.scrollTop))
-      visualRef.current = m
+    const orderOf = (p: Press) => {
+      const others = p.slots.map((x) => x.id).filter((id) => id !== p.id)
+      return [...others.slice(0, p.to), p.id, ...others.slice(p.to)]
     }
-
     const place = (p: Press) => {
       const g = ghostRef.current
       if (g) g.style.transform = `translate3d(${p.x - p.dx}px, ${p.y - p.dy}px, 0)`
-    }
-
-    const reslot = (p: Press) => {
-      const next = slotOrder(p)
-      if (next.join(',') === orderRef.current.join(',')) return
-      snapshot()
-      orderRef.current = next
-      setOrder(next)
     }
 
     // Near the top or bottom the list scrolls by itself, faster the closer
@@ -245,7 +258,7 @@ export default function PageThumbnails({
       const el = (target as HTMLElement | null)?.closest?.('[data-thumb-id]') as HTMLElement | null
       if (!el || pressRef.current) return
       const r = el.getBoundingClientRect()
-      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0 }
+      const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0, slots: [], to: 0 }
       pressRef.current = p
       if (touchId !== null) p.timer = setTimeout(() => activate(x, y), HOLD_MS)
     }
@@ -255,6 +268,8 @@ export default function PageThumbnails({
       p.active = true
       p.x = x
       p.y = y
+      p.slots = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]')).map((el) => ({ id: el.dataset.thumbId!, el, top: el.offsetTop, h: el.offsetHeight }))
+      p.to = p.slots.findIndex((x) => x.id === p.id)
       setDrag({ id: p.id, x, y, dx: p.dx, dy: p.dy })
       p.raf = requestAnimationFrame(tick)
     }
@@ -285,13 +300,23 @@ export default function PageThumbnails({
       if (!p.active) return
       suppressClickRef.current = true // the lift is not a tap on the page
       setTimeout(() => (suppressClickRef.current = false), 400)
-      if (!commit) {
-        snapshot()
-        orderRef.current = p.start
-        setOrder(p.start)
+      const next = orderOf(p)
+      if (commit && next.join(',') !== p.start.join(',')) {
+        // The pages are already drawn where the new order puts them: commit
+        // it and drop the transforms in the same frame (see the layout
+        // effect on `order`), so nothing jumps.
+        resetTransformsRef.current = p.slots.map((x) => x.el)
+        orderRef.current = next
+        setOrder(next)
+        // Saved (and the page bar updated) once the drop has settled, so
+        // that work never stutters the drop itself.
+        setTimeout(() => onReorderRef.current(next), 200)
       } else {
-        const now = orderRef.current
-        if (now.join(',') !== p.start.join(',')) onReorderRef.current(now)
+        // Not moved, or cancelled: the pages slide back.
+        for (const x of p.slots) {
+          x.el.style.transition = GLIDE
+          x.el.style.transform = ''
+        }
       }
       // The ghost settles into the page's slot, then the page shows again.
       const g = ghostRef.current
@@ -378,26 +403,12 @@ export default function PageThumbnails({
     return () => cancelAnimationFrame(raf)
   }, [drag?.id])
 
-  const visualRef = useRef<Map<string, number> | null>(null)
   useLayoutEffect(() => {
-    const list = listRef.current
-    const before = visualRef.current
-    visualRef.current = null
-    if (!list || !before) return
-    const els = Array.from(list.querySelectorAll<HTMLElement>('[data-thumb-id]'))
-    const moved: HTMLElement[] = []
+    const els = resetTransformsRef.current
+    resetTransformsRef.current = null
+    if (!els) return
     for (const el of els) {
-      const prev = before.get(el.dataset.thumbId!)
-      const delta = prev === undefined ? 0 : prev - el.offsetTop
-      if (Math.abs(delta) < 0.5) continue
       el.style.transition = 'none'
-      el.style.transform = `translate3d(0, ${delta}px, 0)`
-      moved.push(el)
-    }
-    if (!moved.length) return
-    void list.offsetHeight // apply the jump back before the glide starts
-    for (const el of moved) {
-      el.style.transition = GLIDE
       el.style.transform = ''
     }
   }, [order])
@@ -441,7 +452,7 @@ export default function PageThumbnails({
           const lifted = drag?.id === id
           const label = ui.notebook.pageN.replace('{n}', String(i + 1))
           return (
-            <div key={id} data-thumb-id={id} title={ui.notebook.reorderPage} style={{ willChange: drag ? 'transform' : undefined }}>
+            <div key={id} data-thumb-id={id} title={ui.notebook.reorderPage}>
               <button
                 onClick={() => {
                   if (!suppressClickRef.current) onSelect(id)

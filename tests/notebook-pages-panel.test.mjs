@@ -195,7 +195,13 @@ test('browser: a page makes way only once the lifted one covers half of it, goin
     await pg.getByRole('button', { name: 'Pagine', exact: true }).click();
     const thumbs = pg.locator('[data-page-thumbnails] [data-thumb-id]');
     await thumbs.nth(2).waitFor({ timeout: 20000 });
-    const order = () => thumbs.evaluateAll((els) => els.map((e) => e.dataset.thumbId));
+    // Mid-drag the list is not re-rendered: pages slide out of the way with a
+    // transform. Page 2 has moved up once it makes way.
+    const page2Up = () => pg.evaluate((id) => {
+      const el = document.querySelector(`[data-page-thumbnails] [data-thumb-id="${id}"]`);
+      return new DOMMatrix(getComputedStyle(el).transform).m42 < -20;
+    }, P(2));
+    const order = async () => ((await page2Up()) ? [P(2), P(1), P(3)] : [P(1), P(2), P(3)]);
     const a = await thumbs.nth(0).boundingBox();
     const b = await thumbs.nth(1).boundingBox();
     const x = a.x + a.width / 2;
@@ -208,6 +214,7 @@ test('browser: a page makes way only once the lifted one covers half of it, goin
     assert.deepEqual(await order(), [P(1), P(2), P(3)], 'no swap before covering half of page 2');
     // Past page 2's middle: it makes way.
     await pg.mouse.move(x, y0 + (b.y - a.y) + 12, { steps: 6 });
+    await pg.waitForTimeout(300); // the glide
     assert.deepEqual(await order(), [P(2), P(1), P(3)], 'swapped once over half of page 2');
     // Back up a little: it stays (no flicker back and forth).
     await pg.mouse.move(x, y0 + (b.y - a.y) - a.height / 3, { steps: 4 });
