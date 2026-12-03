@@ -49,7 +49,7 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
+import { ClipboardCopy, ClipboardPaste, Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
@@ -61,6 +61,7 @@ import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { cutImageData } from '@/lib/workspace/imageCut'
 import { uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
+import { copyToClip, getClip, placeClip, useClip } from '@/lib/workspace/inkClipboard'
 import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
 const SEL_PAD = 8 // px between the selection and its box
@@ -1073,6 +1074,30 @@ export default function AnnotationCanvas({
     if (updates.length) p.onMove(updates)
   }
 
+  // Copy: kept on this device, pasted on any page (see inkClipboard).
+  const [copiedFlash, setCopiedFlash] = useState(false)
+  const copySelection = () => {
+    const p = propsRef.current
+    if (!p.selected.length) return
+    const set = new Set(p.selected)
+    const rows = p.selectable.filter((a) => set.has(a.id) && ['stroke', 'shape', 'text', 'image'].includes(a.type))
+    const { w, h } = sizeRef.current
+    if (!rows.length || !(w > 0) || !(h > 0)) return
+    copyToClip({ items: rows.map((a) => ({ type: a.type, data: a.data }) as ReplaceAdd), ratio: h / w, sourceIds: rows.map((a) => a.id) })
+    setCopiedFlash(true)
+    window.setTimeout(() => setCopiedFlash(false), 1200)
+  }
+  const pasteClip = () => {
+    const p = propsRef.current
+    const c = getClip()
+    const { w, h } = sizeRef.current
+    if (!c || !p.onReplace || !(w > 0) || !(h > 0)) return
+    const here = new Set(p.selectable.map((a) => a.id))
+    const add = placeClip(c, h / w, c.sourceIds.some((id) => here.has(id))) as ReplaceAdd[]
+    setSelected(p.onReplace([], add)) // pasted and selected, ready to move
+  }
+  const clip = useClip()
+
   const duplicateSelection = () => {
     const p = propsRef.current
     if (!p.onReplace || !p.selected.length) return
@@ -1702,11 +1727,28 @@ export default function AnnotationCanvas({
               {ui.annotate.lassoToTextFailed}
             </span>
           )}
+          <button type="button" onClick={copySelection} aria-label={ui.annotate.lassoCopy} title={ui.annotate.lassoCopy} data-lasso-copy className={barBtn}>
+            {copiedFlash ? <span className="px-1 text-xs font-medium text-[#7C83FF]">{ui.annotate.lassoCopied}</span> : <ClipboardCopy size={16} />}
+          </button>
           <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
             <Copy size={16} />
           </button>
           <button type="button" onClick={deleteSelection} aria-label={ui.annotate.lassoDelete} title={ui.annotate.lassoDelete} className={barBtn}>
             <Trash2 size={16} />
+          </button>
+        </div>
+      )}
+      {lassoActive && onReplace && clip && !selBox && !loopOffer && (
+        // Something copied: paste it here (another page, notebook or PDF too).
+        <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2" style={{ pointerEvents: 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={pasteClip}
+            data-lasso-paste
+            className="flex items-center gap-1.5 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] px-3 py-2 text-sm text-ink/80 dark:text-white/80 shadow-lift hover:bg-ink/5 dark:hover:bg-white/10"
+          >
+            <ClipboardPaste size={16} />
+            {ui.annotate.lassoPaste}
           </button>
         </div>
       )}
