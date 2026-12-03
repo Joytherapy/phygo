@@ -1,5 +1,7 @@
 'use client'
 
+import type { Flashcard } from '@/lib/workspace/flashcards'
+import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { ArrowLeft, Loader2 } from 'lucide-react'
@@ -10,6 +12,7 @@ import type { NewPageOptions } from '@/components/workspace/notebook/NewPageMenu
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useAskContextLabel } from '@/contexts/AskContext'
+import { useLanguage } from '@/contexts/LanguageContext'
 import { signedUrlFor } from '@/lib/workspace/signedUrl'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
@@ -115,6 +118,7 @@ export default function WorkspaceNotebookPageRoute() {
   // elsewhere. Only a page never loaded shows the spinner.
   const pageCache = useRef(new Map<string, WorkspaceAnnotation[]>())
   const switchedFrom = useRef<WorkspaceAnnotation[] | null>(null)
+  const leftPage = useRef<WorkspaceNotebookPage | null>(null)
   const loadPageAnnotations = useCallback(
     async (pageId: string): Promise<{ list: WorkspaceAnnotation[]; fromServer: boolean }> => {
       const [server, pending] = await Promise.all([
@@ -140,6 +144,10 @@ export default function WorkspaceNotebookPageRoute() {
     // What is on screen now belongs to the previous page: never cache it
     // under this one (see the effect below).
     switchedFrom.current = annotations
+    // Leaving a page: make its new writing searchable now.
+    const left = leftPage.current
+    if (left && left.id !== pageId && annotations.length && annotations.every((a) => a.target_id === left.id)) indexInk(left, annotations)
+    leftPage.current = currentPage
     // Cleared (or swapped for the cached copy) synchronously — otherwise the
     // new page renders for a moment with the PREVIOUS page's annotations.
     setAnnotations(cached ?? [])
@@ -176,6 +184,44 @@ export default function WorkspaceNotebookPageRoute() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage?.id, userId])
+
+  // Handwriting search (GoodNotes-style): when a page's ink changed, a
+  // picture of it is read as text and kept on the page, where the Workspace
+  // search finds it. Sent a few seconds after the writing stops, or when the
+  // student leaves the page; only pages whose ink changed.
+  const { lang } = useLanguage()
+  const inkSent = useRef(new Map<string, string>()) // page id -> ink hash sent
+  const indexInk = useCallback(
+    async (page: WorkspaceNotebookPage, list: WorkspaceAnnotation[]) => {
+      const { inkHash, renderInkPng } = await import('@/lib/workspace/exportNotebookPdf')
+      const hash = inkHash(list)
+      const stored = ((page.content as Record<string, unknown>)?.inkText as { hash?: string } | undefined)?.hash
+      if (hash === stored || inkSent.current.get(page.id) === hash) return
+      if (!stored && hash.startsWith('v1-0-')) return // never had ink, still none
+      inkSent.current.set(page.id, hash)
+      const image = renderInkPng(page, list)
+      const res = await fetch(`/api/workspace/notebooks/${params.id}/pages/${page.id}/ink-text`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hash, image: image ?? undefined, language: lang }),
+      }).catch(() => null)
+      const json = res?.ok ? await res.json().catch(() => null) : null
+      if (!json) {
+        inkSent.current.delete(page.id) // try again next time
+        return
+      }
+      setPages((prev) => prev.map((p) => (p.id === page.id ? { ...p, content: { ...p.content, inkText: { text: json.text, hash } } } : p)))
+    },
+    [params.id, lang]
+  )
+  useEffect(() => {
+    if (!currentPage || pageLoading) return
+    if (annotations.some((a) => a.target_id !== currentPage.id)) return
+    const page = currentPage
+    const list = annotations
+    const t = window.setTimeout(() => indexInk(page, list), 6000)
+    return () => window.clearTimeout(t)
+  }, [annotations, currentPage, pageLoading, indexInk])
 
   // The current page's annotations, as they change, are its cached copy.
   useEffect(() => {
@@ -294,7 +340,7 @@ export default function WorkspaceNotebookPageRoute() {
     runEffect(effect)
   }
 
-  const handleChangePageSettings = async (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => {
+  const handleChangePageSettings = async (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string; bookmarked?: boolean }) => {
     if (!currentPage) return
     setPages((prev) =>
       prev.map((p) =>
@@ -302,7 +348,12 @@ export default function WorkspaceNotebookPageRoute() {
           ? {
               ...p,
               template: patch.template ?? p.template,
-              content: { ...p.content, ...(patch.format ? { format: patch.format } : {}), ...(patch.paperColor ? { paperColor: patch.paperColor } : {}) },
+              content: {
+                ...p.content,
+                ...(patch.format ? { format: patch.format } : {}),
+                ...(patch.paperColor ? { paperColor: patch.paperColor } : {}),
+                ...(patch.bookmarked !== undefined ? { bookmarked: patch.bookmarked || undefined } : {}),
+              },
             }
           : p
       )
@@ -310,7 +361,7 @@ export default function WorkspaceNotebookPageRoute() {
     await fetch(`/api/workspace/notebooks/${params.id}/pages/${currentPage.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ template: patch.template, format: patch.format, paper_color: patch.paperColor }),
+      body: JSON.stringify({ template: patch.template, format: patch.format, paper_color: patch.paperColor, bookmarked: patch.bookmarked }),
     })
   }
 
@@ -373,6 +424,42 @@ export default function WorkspaceNotebookPageRoute() {
     setPages(freshPages)
     if (openId) setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === openId)))
   }
+
+  // Any page's annotations: the one on screen, else cached, else loaded.
+  const annotationsOf = async (pageId: string) =>
+    pageId === currentPage?.id ? annotations : pageCache.current.get(pageId) ?? (await loadPageAnnotations(pageId)).list
+
+  // The whole notebook as a PDF (drawn on the device, see exportNotebookPdf).
+  const handleExportPdf = async (onProgress: (done: number, total: number) => void) => {
+    if (!notebook) return
+    const { exportNotebookPdf } = await import('@/lib/workspace/exportNotebookPdf')
+    const blob = await exportNotebookPdf(
+      pages,
+      annotationsOf,
+      onProgress,
+      { cue: ui.notebook.cornellCue, notes: ui.notebook.cornellNotes, summary: ui.notebook.cornellSummary }
+    )
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${notebook.name.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'notebook'}.pdf`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  const handleFlashcardsChange = useCallback((pageId: string, update: (list: Flashcard[]) => Flashcard[]) => {
+    setPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, content: { ...p.content, flashcards: update(((p.content as { flashcards?: Flashcard[] }).flashcards) || []) } } : p))
+    )
+  }, [])
+
+  const handleRecordingsChange = useCallback((pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => {
+    setPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, content: { ...p.content, recordings: update(((p.content as { recordings?: LectureRecording[] }).recordings) || []) } } : p))
+    )
+  }, [])
 
   const handleDeletePage = async () => {
     if (!currentPage || pages.length <= 1) return
@@ -456,11 +543,15 @@ export default function WorkspaceNotebookPageRoute() {
             onNextPage={() => setPageIndex((i) => Math.min(pages.length - 1, i + 1))}
             onAddPage={handleAddPage}
             onDuplicatePage={handleDuplicatePage}
+            onExportPdf={handleExportPdf}
             onDeletePage={handleDeletePage}
             notebookId={notebook.id}
             pages={pages}
             onGoToPage={(id) => setPageIndex(Math.max(0, pages.findIndex((p) => p.id === id)))}
             onReorderPages={handleReorderPages}
+            onRecordingsChange={handleRecordingsChange}
+            onFlashcardsChange={handleFlashcardsChange}
+            annotationsOf={annotationsOf}
           />
         )}
       </div>

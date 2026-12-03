@@ -5,10 +5,11 @@
 // page) is created. Each of these can still be changed later per-page from
 // inside the notebook editor (see NotebookPageView's page-settings popover).
 
+import { TemplateHint } from './notebook/CornellParts'
 import { useVisualViewportHeight } from '@/lib/useVisualViewportHeight'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { X, Loader2, BookOpen } from 'lucide-react'
+import { X, Loader2, BookOpen, ChevronDown } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -20,7 +21,7 @@ import {
 } from '@/lib/workspace/types'
 
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
-const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted', 'cornell']
 
 export default function NewNotebookDialog({
   open,
@@ -41,12 +42,25 @@ export default function NewNotebookDialog({
   const [template, setTemplate] = useState<NotebookPageTemplate>('blank')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const optionsRef = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  const [coarse, setCoarse] = useState(true)
+  useEffect(() => setCoarse(window.matchMedia?.('(pointer: coarse)').matches ?? false), [])
+  const checkMore = useCallback(() => {
+    const el = optionsRef.current
+    setMore(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 8)
+  }, [])
+  useEffect(() => {
+    if (!open) return
+    const t = setTimeout(checkMore, 300)
+    return () => clearTimeout(t)
+  }, [open, checkMore, viewport?.height])
 
   const formatLabel = (f: NotebookPageFormat) =>
     f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare
 
   const templateLabel = (t: NotebookPageTemplate) =>
-    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : ui.notebook.templateDotted
+    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : t === 'cornell' ? ui.notebook.templateCornell : ui.notebook.templateDotted
 
   const reset = () => {
     setName('')
@@ -124,9 +138,13 @@ export default function NewNotebookDialog({
             </div>
 
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-1">
+            <div className="relative min-h-0 flex-1 flex flex-col">
+            <div ref={optionsRef} onScroll={checkMore} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-1 pb-1" data-new-notebook-options>
             <input
-              autoFocus
+              // Not on iPad/phones: the keyboard would open at once and
+              // cover the paper and template choices.
+              autoFocus={!coarse}
+              onFocus={() => setTimeout(checkMore, 400)}
               enterKeyHint="done"
               type="text"
               value={name}
@@ -136,6 +154,25 @@ export default function NewNotebookDialog({
               className="w-full rounded-xl border border-black/10 dark:border-white/10 bg-white/85 dark:bg-white/[0.02] px-4 py-3 text-sm outline-none transition focus:border-[#7C83FF] focus:ring-4 focus:ring-[#7C83FF]/10 text-ink dark:text-white"
             />
 
+            <div className="mt-3">
+              <p className="text-xs font-medium text-ink/60 dark:text-white/50 mb-1.5">{ui.notebook.template}</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {TEMPLATES.map((t) => (
+                  <button key={t} onClick={() => setTemplate(t)} title={templateLabel(t)} aria-pressed={template === t} data-new-notebook-template={t} className="flex flex-col items-center gap-1">
+                    <span
+                      className={`flex h-12 w-full items-center justify-center rounded-lg border overflow-hidden transition-colors ${
+                        template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
+                      }`}
+                      style={{ backgroundColor: paperColor }}
+                    >
+                      <TemplateSwatch template={t} dark={isDarkColor(paperColor)} />
+                    </span>
+                    <span className={`text-[10px] leading-tight text-center ${template === t ? 'text-[#7C83FF] font-semibold' : 'text-ink/60 dark:text-white/60'}`}>{templateLabel(t)}</span>
+                  </button>
+                ))}
+              </div>
+              <TemplateHint template={template} />
+            </div>
             <div className="mt-4">
               <p className="text-xs font-medium text-ink/60 dark:text-white/50 mb-1.5">{ui.notebook.format}</p>
               <div className="flex items-center gap-1.5">
@@ -172,26 +209,20 @@ export default function NewNotebookDialog({
               </div>
             </div>
 
-            <div className="mt-4">
-              <p className="text-xs font-medium text-ink/60 dark:text-white/50 mb-1.5">{ui.notebook.template}</p>
-              <div className="grid grid-cols-4 gap-1.5">
-                {TEMPLATES.map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setTemplate(t)}
-                    title={templateLabel(t)}
-                    className={`flex h-12 items-center justify-center rounded-lg border overflow-hidden transition-colors ${
-                      template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
-                    }`}
-                    style={{ backgroundColor: paperColor }}
-                  >
-                    <TemplateSwatch template={t} dark={isDarkColor(paperColor)} />
-                  </button>
-                ))}
-              </div>
-            </div>
 
             {error && <p className="mt-3 text-xs text-red-500">{error}</p>}
+            </div>
+            {more && (
+              // More options below (the keyboard leaves little room): say so.
+              <button
+                type="button"
+                data-new-notebook-more
+                onClick={() => optionsRef.current?.scrollBy({ top: 160, behavior: 'smooth' })}
+                className="absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-white via-white/90 to-transparent pb-1 text-[11px] font-medium text-[#7C83FF] dark:from-[#12131a] dark:via-[#12131a]/90"
+              >
+                <ChevronDown size={14} /> {ui.dialog.moreOptions}
+              </button>
+            )}
             </div>
 
             <div className="shrink-0 flex gap-2 px-6 pb-6 pt-4">
@@ -228,6 +259,14 @@ function TemplateSwatch({ template, dark }: { template: NotebookPageTemplate; da
         {[0, 1, 2].map((i) => (
           <div key={i} className="h-px w-full" style={{ backgroundColor: lineColor }} />
         ))}
+      </div>
+    )
+  }
+  if (template === 'cornell') {
+    return (
+      <div className="relative w-full h-full">
+        <div className="absolute inset-y-1 left-[28%] w-px" style={{ backgroundColor: 'rgba(124,131,255,0.7)' }} />
+        <div className="absolute inset-x-1 top-[78%] h-px" style={{ backgroundColor: 'rgba(124,131,255,0.7)' }} />
       </div>
     )
   }

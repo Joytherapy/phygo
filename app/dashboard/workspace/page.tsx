@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { BookOpen, FileText, FolderOpen, Highlighter, Loader2, StickyNote } from 'lucide-react'
+import { BookOpen, FileText, FolderOpen, Highlighter, Loader2, PenLine, StickyNote } from 'lucide-react'
 import WorkspaceShell from '@/components/workspace/WorkspaceShell'
 import WorkspaceHeader from '@/components/workspace/WorkspaceHeader'
 import FolderCard from '@/components/workspace/FolderCard'
@@ -330,7 +330,7 @@ export default function WorkspaceHomePage() {
                       className="flex items-start gap-3 px-4 py-3 hover:bg-ink/[0.03] dark:hover:bg-white/[0.04]"
                     >
                       <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${m.kind === 'highlight' ? 'bg-[#FFE066]/40 text-ink/70' : 'bg-[#7C83FF]/10 text-[#7C83FF]'}`}>
-                        {m.kind === 'highlight' ? <Highlighter size={14} /> : <StickyNote size={14} />}
+                        {m.kind === 'highlight' ? <Highlighter size={14} /> : m.kind === 'ink' ? <PenLine size={14} /> : <StickyNote size={14} />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm text-ink dark:text-white">
@@ -449,7 +449,7 @@ export default function WorkspaceHomePage() {
 }
 
 type NoteMatch =
-  | { kind: 'note' | 'highlight'; id: string; snippet: string; source: 'notebook'; notebookId: string; name: string; pageId: string; page: number }
+  | { kind: 'note' | 'highlight' | 'ink'; id: string; snippet: string; source: 'notebook'; notebookId: string; name: string; pageId: string; page: number }
   | { kind: 'note' | 'highlight'; id: string; snippet: string; source: 'document'; documentId: string; name: string; page: number }
 
 /** `text` with the parts matching `query` (case and accents ignored) in bold. */

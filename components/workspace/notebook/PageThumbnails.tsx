@@ -12,7 +12,7 @@
 // finger. With a mouse, pressing and moving a few pixels is enough.
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Bookmark, X } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useSignedUrl } from '@/lib/workspace/signedUrl'
 import {
@@ -156,6 +156,10 @@ export default function PageThumbnails({
   const orderRef = useRef(order)
   orderRef.current = order
   const suppressClickRef = useRef(false)
+  // Only the bookmarked pages (moving pages is off while the list is filtered).
+  const [onlyMarked, setOnlyMarked] = useState(false)
+  const onlyMarkedRef = useRef(false)
+  onlyMarkedRef.current = onlyMarked
   const resetTransformsRef = useRef<HTMLElement[] | null>(null)
 
   // Follow page changes made elsewhere (add, duplicate, delete), except mid-drag.
@@ -294,7 +298,7 @@ export default function PageThumbnails({
 
     const begin = (target: EventTarget | null, x: number, y: number, touchId: number | null, stylus = false) => {
       const el = (target as HTMLElement | null)?.closest?.('[data-thumb-id]') as HTMLElement | null
-      if (!el || pressRef.current) return
+      if (!el || pressRef.current || onlyMarkedRef.current) return
       const r = el.getBoundingClientRect()
       const p: Press = { id: el.dataset.thumbId!, x0: x, y0: y, x, y, dx: x - r.left, dy: y - r.top, h: r.height, start: orderRef.current, active: false, timer: null, touchId, raf: 0, slots: [], to: 0, rect: null, dirty: false, stylus }
       pressRef.current = p
@@ -481,6 +485,18 @@ export default function PageThumbnails({
       <div className="flex items-center justify-between px-3 py-2 shrink-0">
         <span className="text-xs font-semibold text-ink/70 dark:text-white/70">{ui.notebook.pages}</span>
         <button
+          onClick={() => setOnlyMarked((v) => !v)}
+          aria-pressed={onlyMarked}
+          aria-label={ui.notebook.onlyBookmarked}
+          title={ui.notebook.onlyBookmarked}
+          data-thumbs-only-bookmarked
+          className={`ml-auto mr-1 flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] ${
+            onlyMarked ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'
+          }`}
+        >
+          <Bookmark size={13} />
+        </button>
+        <button
           onClick={onClose}
           aria-label={ui.notebook.closePages}
           title={ui.notebook.closePages}
@@ -497,6 +513,8 @@ export default function PageThumbnails({
         {order.map((id, i) => {
           const page = byId.get(id)
           if (!page) return null
+          const marked = !!(page.content as NotebookPageContent | null)?.bookmarked
+          if (onlyMarked && !marked) return null
           const current = id === currentPageId
           const lifted = drag?.id === id
           const label = ui.notebook.pageN.replace('{n}', String(i + 1))
@@ -517,7 +535,14 @@ export default function PageThumbnails({
                     : 'ring-1 ring-black/10 dark:ring-white/10 hover:ring-[#7C83FF]/50'
                 }`}
               >
-                <Thumb page={page} ink={inkOf(id)} />
+                <span className="relative block">
+                  <Thumb page={page} ink={inkOf(id)} />
+                  {marked && (
+                    <span data-thumb-bookmarked className="absolute -top-1 right-2 text-[#7C83FF]">
+                      <Bookmark size={16} fill="currentColor" />
+                    </span>
+                  )}
+                </span>
               </button>
               <div className="mt-1 text-center text-[11px] tabular-nums text-ink/50 dark:text-white/40">{i + 1}</div>
             </div>

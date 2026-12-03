@@ -11,6 +11,14 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
+import ZoomLens, { LensFrame, type LensBox } from './ZoomLens'
+import FlashcardReview from './FlashcardReview'
+import { isDue, type CardArea, type Flashcard } from '@/lib/workspace/flashcards'
+
+const CARD_TIP_KEY = 'phygo.workspace.tip.flashcards'
+import LectureAudio from './LectureAudio'
+import type { LectureRecording } from '@/lib/workspace/lectureRecording'
+import { CornellZoneLabels, TemplateHint } from './CornellParts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
@@ -24,6 +32,12 @@ import {
   Maximize,
   Minimize,
   Loader2,
+  Bookmark,
+  BookmarkCheck,
+  Download,
+  GraduationCap,
+  X,
+  ZoomIn,
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -71,7 +85,7 @@ const MAX_PAPER_WIDTH = 1000
 const MIN_ZOOM = 0.5 // pinch out to see the whole page small
 const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
-const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted', 'cornell']
 
 /**
  * The paper's ruling (ruled, grid, dotted), as a CSS background. Faint
@@ -79,7 +93,7 @@ const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
  * strong). The spacing is a share of the paper's width, so the lines fall
  * at the same place under the ink on every screen size and zoom.
  */
-export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string } {
+export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string; backgroundRepeat?: string } {
   const dark = isDarkColor(paperColor)
   const line = dark ? 'rgba(255,255,255,0.10)' : 'rgba(30,58,138,0.085)'
   const dot = dark ? 'rgba(255,255,255,0.22)' : 'rgba(30,41,59,0.22)'
@@ -87,6 +101,21 @@ export function templateBackground(template: NotebookPageTemplate, paperColor: s
   if (template === 'ruled') {
     const s = paperWidth * 0.036 // ~7.5 mm on A4
     return { backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`, backgroundSize: `100% ${px(s)}` }
+  }
+  if (template === 'cornell') {
+    // Cornell notes: a cue column on the left (questions, key words), the
+    // notes on the right, a summary at the bottom; ruled throughout.
+    const s = paperWidth * 0.036
+    const rule = dark ? 'rgba(165,170,255,0.45)' : 'rgba(124,131,255,0.55)'
+    return {
+      backgroundImage: [
+        `linear-gradient(to right, transparent calc(28% - 1px), ${rule} calc(28% - 1px), ${rule} calc(28% + 1px), transparent calc(28% + 1px))`,
+        `linear-gradient(to bottom, transparent calc(80% - 1px), ${rule} calc(80% - 1px), ${rule} calc(80% + 1px), transparent calc(80% + 1px))`,
+        `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`,
+      ].join(', '),
+      backgroundSize: `100% 100%, 100% 100%, 100% ${px(s)}`,
+      backgroundRepeat: 'no-repeat, no-repeat, repeat',
+    }
   }
   if (template === 'grid') {
     const s = paperWidth * 0.03 // ~6 mm on A4
@@ -123,10 +152,14 @@ export default function NotebookPageView({
   onAddPage,
   onDuplicatePage,
   onDeletePage,
+  onExportPdf,
   notebookId,
   pages,
   onGoToPage,
   onReorderPages,
+  onRecordingsChange,
+  onFlashcardsChange,
+  annotationsOf,
 }: {
   page: WorkspaceNotebookPage
   pageIndex: number
@@ -139,7 +172,7 @@ export default function NotebookPageView({
   onReplaceAnnotations: (removeIds: string[], add: NotebookCreatableAnnotation[]) => string[]
   /** One undoable lasso move. */
   onMoveAnnotations: (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => void
-  onChangePageSettings: (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => void
+  onChangePageSettings: (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string; bookmarked?: boolean }) => void
   savingStatus: 'idle' | 'saving' | 'saved'
   canUndo: boolean
   canRedo: boolean
@@ -150,13 +183,22 @@ export default function NotebookPageView({
   onAddPage: (opts: NewPageOptions, background?: NotebookPageBackground) => Promise<boolean>
   onDuplicatePage: () => void
   onDeletePage: () => void
+  /** Whole notebook as a PDF; resolves when the file is ready. */
+  onExportPdf?: (onProgress: (done: number, total: number) => void) => Promise<void>
   notebookId: string
   /** Every page of the notebook, in order (for the thumbnails panel). */
   pages: WorkspaceNotebookPage[]
   onGoToPage: (pageId: string) => void
   onReorderPages: (order: string[]) => void
+  /** A page's lecture recordings changed (added or deleted). */
+  onRecordingsChange?: (pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => void
+  /** A page's flashcards changed (made with the lasso, reviewed, deleted). */
+  onFlashcardsChange?: (pageId: string, update: (list: Flashcard[]) => Flashcard[]) => void
+  /** Any page's annotations (for drawing the flashcards in review). */
+  annotationsOf?: (pageId: string) => Promise<WorkspaceAnnotation[]>
 }) {
   const ui = useWorkspaceUi()
+  const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null)
   const content = (page.content || {}) as NotebookPageContent
   const photoBg = content.background // a page from a photo: the photo is the page
   const photoUrl = useSignedUrl(photoBg?.storageKey)
@@ -168,6 +210,65 @@ export default function NotebookPageView({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [thumbsOpen, setThumbsOpen] = useState(false)
+  // Flashcard being made: its question area (on this page), waiting for the answer.
+  const [cardQ, setCardQ] = useState<{ pageId: string; area: CardArea } | null>(null)
+  const [cardNote, setCardNote] = useState<string | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  // Zoom window: the box of the page it writes into, and its height.
+  const [lens, setLens] = useState<{ box: LensBox; h: number } | null>(null)
+  const cards = onFlashcardsChange && annotationsOf
+  // Flashcards waiting for review in this notebook (made with the lasso).
+  const dueCards = useMemo(() => {
+    const now = Date.now()
+    let n = 0
+    for (const p of pages) for (const c of (p.content as { flashcards?: Flashcard[] } | null)?.flashcards || []) if (isDue(c, now)) n++
+    return n
+  }, [pages])
+  // First time in a notebook: a short tip under the Flashcard button.
+  const [cardTip, setCardTip] = useState(false)
+  // "Try it": the lasso is on and a pill says what to circle first.
+  const [cardCoach, setCardCoach] = useState(false)
+  useEffect(() => {
+    if (!cards) return
+    try { if (!window.localStorage.getItem(CARD_TIP_KEY)) setCardTip(true) } catch {}
+  }, [cards])
+  // The tip never blocks the page: touches go through it, and a touch
+  // anywhere else puts it away (seen).
+  const cardTipRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!cardTip) return
+    const away = (e: PointerEvent) => {
+      if (cardTipRef.current?.contains(e.target as Node)) return
+      if ((e.target as HTMLElement | null)?.closest?.('[data-flashcards-review]')) return
+      closeCardTip()
+    }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  })
+  const closeCardTip = () => {
+    setCardTip(false)
+    try { window.localStorage.setItem(CARD_TIP_KEY, '1') } catch {}
+  }
+  const pickCardArea = async (area: CardArea) => {
+    if (!onFlashcardsChange) return
+    setCardCoach(false)
+    if (!cardQ || cardQ.pageId !== page.id) {
+      setCardQ({ pageId: page.id, area })
+      setCardNote(null)
+      return
+    }
+    const card = { id: crypto.randomUUID(), q: cardQ.area, a: area }
+    setCardQ(null)
+    const res = await fetch(`/api/workspace/notebooks/${notebookId}/pages/${page.id}/flashcards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(card),
+    }).catch(() => null)
+    if (!res?.ok) return setCardNote(ui.cards.createFailed)
+    onFlashcardsChange(page.id, (list) => [...list.filter((c) => c.id !== card.id), card])
+    setCardNote(ui.cards.created)
+    setTimeout(() => setCardNote((n) => (n === ui.cards.created ? null : n)), 2500)
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
@@ -361,7 +462,7 @@ export default function NotebookPageView({
   const formatLabel = (f: NotebookPageFormat) =>
     f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare
   const templateLabel = (t: NotebookPageTemplate) =>
-    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : ui.notebook.templateDotted
+    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : t === 'cornell' ? ui.notebook.templateCornell : ui.notebook.templateDotted
 
   return (
     <div
@@ -403,14 +504,101 @@ export default function NotebookPageView({
           >
             <ChevronRight size={15} />
           </button>
+          <button
+            onClick={() => onChangePageSettings({ bookmarked: !content.bookmarked })}
+            aria-label={ui.reader.bookmarkPage}
+            aria-pressed={!!content.bookmarked}
+            title={content.bookmarked ? ui.reader.bookmarked : ui.reader.bookmarkPage}
+            data-page-bookmark
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+          >
+            {content.bookmarked ? <BookmarkCheck size={15} className="text-[#7C83FF]" /> : <Bookmark size={15} />}
+          </button>
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            onClick={() => setLens((l) => (l ? null : { box: { x: 0.06, y: 0.08, w: 0.42, lineStart: 0.06 }, h: 0.08 }))}
+            aria-label={ui.annotate.lens}
+            title={ui.annotate.lens}
+            aria-pressed={!!lens}
+            data-zoom-lens-toggle
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${lens ? 'bg-[#7C83FF]/10 text-[#7C83FF]' : 'text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10'}`}
+          >
+            <ZoomIn size={15} />
+          </button>
+          {cards && (
+            <div className="relative">
+              <button
+                onClick={() => { closeCardTip(); setReviewOpen(true) }}
+                aria-label={ui.cards.button}
+                title={ui.cards.title}
+                data-flashcards-review
+                className="flex h-8 items-center justify-center gap-1 rounded-lg bg-[#7C83FF]/10 px-2 text-[12px] font-semibold text-[#7C83FF] hover:bg-[#7C83FF]/20 transition-colors"
+              >
+                <GraduationCap size={15} />
+                <span>{ui.cards.button}</span>
+                {dueCards > 0 && (
+                  <span data-flashcards-due className="ml-0.5 min-w-[18px] rounded-full bg-[#7C83FF] px-1 text-center text-[10px] leading-[18px] text-white tabular-nums">{dueCards}</span>
+                )}
+              </button>
+              {cardTip && (
+                <div ref={cardTipRef} data-flashcards-tip role="dialog" aria-label={ui.cards.tipTitle} className="pointer-events-none absolute right-0 top-10 z-50 w-[min(300px,calc(100vw-24px))] rounded-2xl border border-[#7C83FF]/30 bg-white dark:bg-[#171821] p-3 text-left text-[13px] leading-snug text-ink dark:text-white shadow-lift">
+                  <div className="absolute -top-1.5 right-6 h-3 w-3 rotate-45 border-l border-t border-[#7C83FF]/30 bg-white dark:bg-[#171821]" />
+                  <p className="mb-1.5 font-semibold text-[#7C83FF]">{ui.cards.tipTitle}</p>
+                  <ol className="mb-2.5 list-decimal space-y-1 pl-4 text-ink/80 dark:text-white/80">
+                    <li>{ui.cards.tipStep1}</li>
+                    <li>{ui.cards.tipStep2}</li>
+                    <li>{ui.cards.tipStep3}</li>
+                  </ol>
+                  <div className="pointer-events-auto flex justify-end gap-2">
+                    <button type="button" onClick={closeCardTip} data-flashcards-tip-ok className="rounded-full px-3 py-1.5 text-xs font-medium text-ink/60 dark:text-white/60 hover:bg-ink/5 dark:hover:bg-white/10">
+                      {ui.cards.tipOk}
+                    </button>
+                    <button type="button" onClick={() => { closeCardTip(); setTool('lasso'); setCardCoach(true) }} data-flashcards-tip-try className="rounded-full bg-[#7C83FF] px-3 py-1.5 text-xs font-semibold text-white">
+                      {ui.cards.tipTry}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {onRecordingsChange && (
+            <LectureAudio notebookId={notebookId} page={page} pages={pages} annotations={annotations} onRecordingsChange={onRecordingsChange} />
+          )}
           <NewPageMenu
             current={{ template: page.template, format, paperColor }}
             onAdd={onAddPage}
             templateStyle={(t, c) => templateBackground(t, c, 120)}
           />
+          {onExportPdf && (
+            <button
+              onClick={async () => {
+                if (exporting) return
+                setExporting({ done: 0, total: pageCount })
+                try {
+                  await onExportPdf((done, total) => setExporting({ done, total }))
+                } finally {
+                  setExporting(null)
+                }
+              }}
+              aria-label={ui.reader.exportPdf}
+              title={ui.reader.exportPdf}
+              data-export-pdf
+              className="flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+            >
+              {exporting ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span className="text-[11px] tabular-nums">
+                    {exporting.done}/{exporting.total}
+                  </span>
+                </>
+              ) : (
+                <Download size={15} />
+              )}
+            </button>
+          )}
           <button
             onClick={onDuplicatePage}
             aria-label={ui.notebook.duplicatePage}
@@ -512,6 +700,7 @@ export default function NotebookPageView({
                       />
                     ))}
                   </div>
+                  <TemplateHint template={page.template} />
                 </div>
               </div>
             )}
@@ -609,6 +798,7 @@ export default function NotebookPageView({
               style={{ WebkitTouchCallout: 'none' }}
             />
           )}
+          {!photoBg && page.template === 'cornell' && <CornellZoneLabels paperWidth={paperWidth} dark={paperIsDark} />}
           {/* Under the ink: the Pencil writes on top of an image. */}
           <ImageAnnotationLayer
             annotations={imageAnnotations}
@@ -629,7 +819,9 @@ export default function NotebookPageView({
             boxes={boxAnnotations}
             pageIsDark={paperIsDark}
             eraserSize={eraserSize}
+            flashcard={cards ? { label: cardQ && cardQ.pageId === page.id ? ui.cards.makeAnswer : ui.cards.makeQuestion, onPick: pickCardArea } : undefined}
           />
+          {lens && <LensFrame box={lens.box} h={lens.h} onMove={(box) => setLens((l) => (l ? { ...l, box } : l))} />}
           <TextAnnotationLayer
             annotations={textAnnotations}
             tool={tool}
@@ -653,6 +845,51 @@ export default function NotebookPageView({
         <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
       </div>
       </div>
+      {lens && (
+        <ZoomLens
+          box={lens.box}
+          onBox={(box, h) => setLens({ box, h })}
+          paperWidth={paperWidth}
+          paperHeight={paperHeight}
+          paperStyle={{ backgroundColor: paperColor, ...(photoBg ? {} : templateBackground(page.template, paperColor, paperWidth)) }}
+          photoUrl={photoBg ? photoUrl : null}
+          onClose={() => setLens(null)}
+          canvas={{
+            annotations: inkAnnotations,
+            tool,
+            color: activeColor,
+            width: activeWidth,
+            onCreateStroke: (data) => onCreateAnnotation({ type: 'stroke', data }),
+            onCreateShape: (data) => onCreateAnnotation({ type: 'shape', data }),
+            onDelete: onDeleteAnnotation,
+            onReplace: onReplaceAnnotations,
+            onMove: onMoveAnnotations,
+            pageIsDark: paperIsDark,
+            eraserSize,
+          }}
+        />
+      )}
+      {(cardNote || (cardQ && cardQ.pageId === page.id) || (cardCoach && tool === 'lasso')) && (
+        <div data-flashcard-pill className="fixed left-1/2 top-[148px] z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[#7C83FF]/40 bg-white dark:bg-[#171821] px-3.5 py-2 text-[13px] font-medium text-ink dark:text-white shadow-lift">
+          <GraduationCap size={14} className="shrink-0 text-[#7C83FF]" />
+          <span>{cardNote ?? (cardQ && cardQ.pageId === page.id ? ui.cards.pickAnswer : ui.cards.coachQuestion)}</span>
+          {!cardNote && (
+            <button type="button" onClick={() => { setCardQ(null); setCardCoach(false) }} aria-label={ui.cards.cancel} data-flashcard-cancel className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-ink/5 dark:hover:bg-white/10">
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+      {reviewOpen && onFlashcardsChange && annotationsOf && (
+        <FlashcardReview
+          notebookId={notebookId}
+          pages={pages}
+          annotationsOf={annotationsOf}
+          onClose={() => setReviewOpen(false)}
+          onFlashcardsChange={onFlashcardsChange}
+          onGoToPage={onGoToPage}
+        />
+      )}
     </div>
   )
 }

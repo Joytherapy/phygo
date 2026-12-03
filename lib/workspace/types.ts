@@ -44,7 +44,7 @@ export type WorkspaceNotebook = {
   deleted_at: string | null
 }
 
-export type NotebookPageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted'
+export type NotebookPageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted' | 'cornell' // cornell: see pageStyle.ts
 
 // Page size — matches GoodNotes' own "new page" picker (Size + Color +
 // Template). `ratio` is width/height, used to size the blank paper element
@@ -79,6 +79,8 @@ export type NotebookPageContent = {
    *  takes the photo's shape, the photo fills it edge to edge, under the
    *  ink, and it is not an annotation (it can't be moved or erased). */
   background?: NotebookPageBackground
+  /** Bookmarked (ribbon on the thumbnail; the pages panel can list only these). */
+  bookmarked?: boolean
 }
 
 export type NotebookPageBackground = { storageKey: string; naturalWidth: number; naturalHeight: number }
@@ -118,6 +120,8 @@ export type StrokeData = {
    *  carries its pressure and the stroke is drawn with variable width (see
    *  AnnotationCanvas). Strokes without it render at uniform width. */
   ink?: 'v2'
+  /** The pen's nib (absent = fountain, the original pen). See lib/workspace/penType.ts. */
+  pen?: 'ball' | 'brush'
 }
 
 // `backgroundColor` is OPTIONAL and undefined/null by default — a text box

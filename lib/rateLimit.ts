@@ -146,4 +146,5 @@ export const HOURLY_LIMITS = {
   videoRoom: 20, // one room per video appointment
   videoToken: 60, // one per join, for both people in the call, with reconnections
   handwriting: 60, // lasso -> text in the Workspace, gpt-4o-mini vision on a small image
+  handwritingIndex: 150, // notebook pages read for search (only pages whose ink changed)
 } as const;

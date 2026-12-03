@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { pageOut } from '@/lib/workspace/pageStyle'
 import { requireWorkspaceUser } from '@/lib/workspace/authServer'
 
 // GET    /api/workspace/notebooks/:id  -> { notebook, pages } — pages ordered by position,
@@ -28,7 +29,7 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
     .order('position', { ascending: true })
 
   if (pagesError) return NextResponse.json({ error: pagesError.message }, { status: 500 })
-  return NextResponse.json({ notebook, pages: pages || [] })
+  return NextResponse.json({ notebook, pages: (pages || []).map(pageOut) })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {

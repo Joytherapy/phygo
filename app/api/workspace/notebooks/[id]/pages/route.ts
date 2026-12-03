@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser, requireWorkspaceNotebookAccess } from '@/lib/workspace/authServer'
 import type { NotebookPageFormat, NotebookPageTemplate } from '@/lib/workspace/types'
-
-const VALID_TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+import { PAGE_TEMPLATES as VALID_TEMPLATES, pageOut, templateIn } from '@/lib/workspace/pageStyle'
 const VALID_FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 
 // POST /api/workspace/notebooks/:id/pages
@@ -72,7 +71,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   const { data: page, error } = await supabase
     .from('workspace_notebook_pages')
-    .insert({ notebook_id: params.id, position: afterPosition + 1, template, content })
+    .insert({ notebook_id: params.id, position: afterPosition + 1, ...(typeof body.duplicate_from_page_id === 'string' ? { template, content } : templateIn(template, content)) })
     .select('*')
     .single()
 
@@ -80,7 +79,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   await supabase.from('workspace_notebooks').update({ last_page_id: page.id }).eq('id', params.id).eq('owner_id', user.id)
 
-  return NextResponse.json({ page }, { status: 201 })
+  return NextResponse.json({ page: pageOut(page) }, { status: 201 })
 }
 
 // PATCH /api/workspace/notebooks/:id/pages { order: [pageId, ...] }

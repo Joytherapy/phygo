@@ -3,7 +3,7 @@ import { requireWorkspaceUser } from '@/lib/workspace/authServer'
 import { getWorkspaceUsage, notebookRefusal, quotaExceeded } from '@/lib/workspace/quota'
 import type { NotebookPageFormat, NotebookPageTemplate } from '@/lib/workspace/types'
 
-const VALID_TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+import { PAGE_TEMPLATES as VALID_TEMPLATES, pageOut, templateIn } from '@/lib/workspace/pageStyle'
 const VALID_FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 
 // GET  /api/workspace/notebooks?folder_id=<uuid|root>  -> notebooks in a folder ('root' or omitted = top level)
@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
 
   const { data: page, error: pageError } = await supabase
     .from('workspace_notebook_pages')
-    .insert({ notebook_id: notebook.id, position: 0, template, content: { format, paperColor } })
+    .insert({ notebook_id: notebook.id, position: 0, ...templateIn(template, { format, paperColor }) })
     .select('*')
     .single()
 
@@ -99,5 +99,5 @@ export async function POST(req: NextRequest) {
 
   if (updateError) return NextResponse.json({ error: updateError.message }, { status: 500 })
 
-  return NextResponse.json({ notebook: updatedNotebook, page }, { status: 201 })
+  return NextResponse.json({ notebook: updatedNotebook, page: page && pageOut(page) }, { status: 201 })
 }

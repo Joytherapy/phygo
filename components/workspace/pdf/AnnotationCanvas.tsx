@@ -49,18 +49,21 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
+import { ClipboardCopy, ClipboardPaste, Copy, Crop, GraduationCap, Loader2, Palette, Scissors, Trash2, Type, X } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
+import { isRepeat, outlineToPath, strokeOptions } from '@/lib/workspace/inkPath'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
 import { recognizeShape, type SnappedShape } from '@/lib/workspace/shapeSnap'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
+import { getPenType } from '@/lib/workspace/penType'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { cutImageData } from '@/lib/workspace/imageCut'
 import { uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
+import { copyToClip, getClip, placeClip, useClip } from '@/lib/workspace/inkClipboard'
 import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
 const SEL_PAD = 8 // px between the selection and its box
@@ -84,47 +87,16 @@ function clamp01(n: number) {
   return Math.min(1, Math.max(0, n))
 }
 
+/** The copied selection whose paste pill was used or closed (see `clip`). */
+let dismissedClip: unknown = null
+
 function blockEvent(e: Event) {
   if (e.cancelable) e.preventDefault()
 }
 
 // --- stroke geometry ----------------------------------------------------
 
-function strokeOptions(width: number, pressured: boolean, last: boolean) {
-  return pressured
-    ? { size: width * 1.7, thinning: 0.55, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
-    : { size: width, thinning: 0, smoothing: 0.6, streamline: 0.3, simulatePressure: false, last }
-}
-
-const avg = (a: number, b: number) => (a + b) / 2
-
-// perfect-freehand outline -> SVG path (quadratic midpoint form, as in the
-// library's README).
-function outlineToPath(points: number[][]): string {
-  const len = points.length
-  if (len < 4) return ''
-  let a = points[0]
-  let b = points[1]
-  const c = points[2]
-  let d = `M${a[0].toFixed(2)},${a[1].toFixed(2)} Q${b[0].toFixed(2)},${b[1].toFixed(2)} ${avg(b[0], c[0]).toFixed(2)},${avg(b[1], c[1]).toFixed(2)} T`
-  for (let i = 2, max = len - 1; i < max; i++) {
-    a = points[i]
-    b = points[i + 1]
-    d += `${avg(a[0], b[0]).toFixed(2)},${avg(a[1], b[1]).toFixed(2)} `
-  }
-  return d + 'Z'
-}
-
-/** True when points[i] repeats one of the 32 samples before it. */
-function isRepeat(points: Array<[number, number, number?]>, i: number): boolean {
-  const [x, y] = points[i]
-  for (let j = i - 1, k = 0; j >= 0 && k < 32; j--, k++) {
-    if (points[j][0] === x && points[j][1] === y) return true
-  }
-  return false
-}
-
-function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink'>, size: Size, last = true): string {
+function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeData, 'tool' | 'width' | 'ink' | 'pen'>, size: Size, last = true): string {
   if (!points.length || size.w === 0) return ''
   const pressured = data.ink === 'v2' && data.tool !== 'highlighter'
   const input: number[][] = []
@@ -133,7 +105,7 @@ function strokePath(points: Array<[number, number, number?]>, data: Pick<StrokeD
     if (pressured && isRepeat(points, i)) continue // strokes saved before the iPad dedupe fix
     input.push([pt[0] * size.w, pt[1] * size.h, pt[2] ?? 0.5])
   }
-  return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last)))
+  return outlineToPath(getStroke(input, strokeOptions(data.width, pressured, last, data.tool === 'highlighter' ? 'fountain' : data.pen ?? 'fountain')))
 }
 
 // HIGHLIGHTER STRAIGHT-LINE ASSIST: a nearly straight marker drag snaps to a
@@ -294,6 +266,7 @@ export default function AnnotationCanvas({
   boxes = [],
   pageIsDark = false,
   eraserSize = 26,
+  flashcard,
 }: {
   annotations: WorkspaceAnnotation[] // this page's 'stroke' + 'shape' annotations only
   tool: AnnotationTool
@@ -314,6 +287,9 @@ export default function AnnotationCanvas({
   pageIsDark?: boolean
   /** On-screen diameter (px) of the eraser. */
   eraserSize?: number
+  /** Notebooks: the lasso selection can become a flashcard's question, then
+   *  its answer (the area it covers, 0..1 of the page). */
+  flashcard?: { label: string; onPick: (area: { x: number; y: number; w: number; h: number }) => void }
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -517,7 +493,7 @@ export default function AnnotationCanvas({
     const pts = predicted.length ? g.points.concat(predicted) : g.points
     const d = strokePath(
       pts.map((q): [number, number, number] => [q.x, q.y, q.p]),
-      { tool: g.tool as StrokeData['tool'], width: g.width, ink: pressured ? 'v2' : undefined },
+      { tool: g.tool as StrokeData['tool'], width: g.width, ink: pressured ? 'v2' : undefined, pen: g.tool === 'pen' && getPenType() !== 'fountain' ? (getPenType() as 'ball' | 'brush') : undefined },
       sizeRef.current,
       false
     )
@@ -654,6 +630,8 @@ export default function AnnotationCanvas({
         ),
       }
       if (pressured) data.ink = 'v2'
+      const nib = getPenType()
+      if (g.tool === 'pen' && nib !== 'fountain') data.pen = nib
       p.onCreateStroke(data)
       return
     }
@@ -749,7 +727,7 @@ export default function AnnotationCanvas({
         if (!id || !working.points.some((pt) => pt === null)) continue // already gone, or not actually erased
         removeIds.push(id)
         for (const run of splitRuns(working.points)) {
-          const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+          const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run, ...(working.original.ink ? { ink: working.original.ink } : {}), ...(working.original.pen ? { pen: working.original.pen } : {}) }
           if (working.original.ink) data.ink = working.original.ink
           add.push({ type: 'stroke', data })
         }
@@ -770,7 +748,7 @@ export default function AnnotationCanvas({
       const runs = splitRuns(working.points)
       p.onDelete(id)
       for (const run of runs) {
-        const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run }
+        const data: StrokeData = { tool: working.original.tool, color: working.original.color, width: working.original.width, points: run, ...(working.original.ink ? { ink: working.original.ink } : {}), ...(working.original.pen ? { pen: working.original.pen } : {}) }
         if (working.original.ink) data.ink = working.original.ink
         p.onCreateStroke(data)
       }
@@ -1029,7 +1007,7 @@ export default function AnnotationCanvas({
     ctx.fillStyle = '#000000'
     for (const a of ink) {
       const d = a.data as StrokeData
-      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink }, { w, h })
+      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink, pen: d.pen }, { w, h })
       if (path) ctx.fill(new Path2D(path))
     }
     setToText('busy')
@@ -1071,6 +1049,38 @@ export default function AnnotationCanvas({
       if (data) updates.push({ id: a.id, data })
     }
     if (updates.length) p.onMove(updates)
+  }
+
+  // Copy: kept on this device, pasted on any page (see inkClipboard).
+  const [copiedFlash, setCopiedFlash] = useState(false)
+  const copySelection = () => {
+    const p = propsRef.current
+    if (!p.selected.length) return
+    const set = new Set(p.selected)
+    const rows = p.selectable.filter((a) => set.has(a.id) && ['stroke', 'shape', 'text', 'image'].includes(a.type))
+    const { w, h } = sizeRef.current
+    if (!rows.length || !(w > 0) || !(h > 0)) return
+    copyToClip({ items: rows.map((a) => ({ type: a.type, data: a.data }) as ReplaceAdd), ratio: h / w, sourceIds: rows.map((a) => a.id) })
+    setCopiedFlash(true)
+    window.setTimeout(() => setCopiedFlash(false), 1200)
+  }
+  const pasteClip = () => {
+    const p = propsRef.current
+    const c = getClip()
+    dismissedClip = c
+    const { w, h } = sizeRef.current
+    if (!c || !p.onReplace || !(w > 0) || !(h > 0)) return
+    const here = new Set(p.selectable.map((a) => a.id))
+    const add = placeClip(c, h / w, c.sourceIds.some((id) => here.has(id))) as ReplaceAdd[]
+    setSelected(p.onReplace([], add)) // pasted and selected, ready to move
+  }
+  const clipNow = useClip()
+  // The paste pill goes once used or dismissed, until something new is copied.
+  const [, forceClip] = useState(0)
+  const clip = clipNow && clipNow !== dismissedClip ? clipNow : null
+  const hideClip = () => {
+    dismissedClip = clipNow
+    forceClip((n) => n + 1)
   }
 
   const duplicateSelection = () => {
@@ -1702,11 +1712,56 @@ export default function AnnotationCanvas({
               {ui.annotate.lassoToTextFailed}
             </span>
           )}
+          {flashcard && selectedBounds && (
+            <button
+              type="button"
+              onClick={() => {
+                const pad = 0.01
+                const x = Math.max(0, selectedBounds.minX - pad)
+                const y = Math.max(0, selectedBounds.minY - pad)
+                flashcard.onPick({ x, y, w: Math.min(1, selectedBounds.maxX + pad) - x, h: Math.min(1, selectedBounds.maxY + pad) - y })
+                setSelected([])
+                setLoop(null)
+              }}
+              data-lasso-flashcard
+              className="mx-0.5 flex h-8 items-center gap-1 rounded-lg bg-[#7C83FF] px-2.5 text-xs font-semibold text-white hover:bg-[#6B72F0] transition-colors"
+            >
+              <GraduationCap size={16} />
+              {flashcard.label}
+            </button>
+          )}
+          <button type="button" onClick={copySelection} aria-label={ui.annotate.lassoCopy} title={ui.annotate.lassoCopy} data-lasso-copy className={barBtn}>
+            {copiedFlash ? <span className="px-1 text-xs font-medium text-[#7C83FF]">{ui.annotate.lassoCopied}</span> : <ClipboardCopy size={16} />}
+          </button>
           <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
             <Copy size={16} />
           </button>
           <button type="button" onClick={deleteSelection} aria-label={ui.annotate.lassoDelete} title={ui.annotate.lassoDelete} className={barBtn}>
             <Trash2 size={16} />
+          </button>
+        </div>
+      )}
+      {lassoActive && onReplace && clip && !selBox && !loopOffer && (
+        // Something copied: paste it here (another page, notebook or PDF too).
+        <div className="absolute left-1/2 top-3 z-30 -translate-x-1/2" data-lasso-paste-pill style={{ pointerEvents: 'auto' }} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={pasteClip}
+            data-lasso-paste
+            className="flex items-center gap-1.5 rounded-xl border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] px-3 py-2 text-sm text-ink/80 dark:text-white/80 shadow-lift hover:bg-ink/5 dark:hover:bg-white/10"
+          >
+            <ClipboardPaste size={16} />
+            {ui.annotate.lassoPaste}
+          </button>
+          <button
+            type="button"
+            onClick={hideClip}
+            aria-label={ui.annotate.lassoPasteHide}
+            title={ui.annotate.lassoPasteHide}
+            data-lasso-paste-hide
+            className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border border-black/[0.09] dark:border-white/10 bg-white dark:bg-[#171821] text-ink/60 dark:text-white/60 shadow-soft"
+          >
+            <X size={12} />
           </button>
         </div>
       )}
