@@ -49,14 +49,15 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Trash2 } from 'lucide-react'
+import { Copy, Palette, Trash2 } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
+import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
 import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
-import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
+import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
 const SEL_PAD = 8 // px between the selection and its box
 const HANDLE_HIT_PX = 24 // reach of the resize handle for a fingertip
@@ -391,6 +392,8 @@ export default function AnnotationCanvas({
 
   // The selection's box, measured after each render (text notes and images
   // are only sized on screen).
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  useEffect(() => setPaletteOpen(false), [liveSelected]) // a new selection starts with the palette closed
   const [selectedBounds, setSelectedBounds] = useState<ReturnType<typeof selectionBounds>>(null)
   const lastSelectableRef = useRef(selectable)
   useLayoutEffect(() => {
@@ -851,6 +854,21 @@ export default function AnnotationCanvas({
     if (!p.onReplace || !p.selected.length) return
     p.onReplace(p.selected, [])
     setSelected([])
+  }
+
+  /** Gives the selection another colour, as one undo step. */
+  const recolorSelection = (c: string) => {
+    const p = propsRef.current
+    setPaletteOpen(false)
+    if (!p.onMove || !p.selected.length) return
+    const set = new Set(p.selected)
+    const updates: Array<{ id: string; data: MovableData }> = []
+    for (const a of p.selectable) {
+      if (!set.has(a.id)) continue
+      const data = recolorAnnotationData(a, c)
+      if (data) updates.push({ id: a.id, data })
+    }
+    if (updates.length) p.onMove(updates)
   }
 
   const duplicateSelection = () => {
@@ -1401,6 +1419,22 @@ export default function AnnotationCanvas({
           style={{ left: Math.max(0, selBox.x), top: selBox.y >= 48 ? selBox.y - 46 : selBox.y + selBox.h + 6, pointerEvents: 'auto' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            onClick={() => setPaletteOpen((o) => !o)}
+            aria-label={ui.annotate.lassoColor}
+            title={ui.annotate.lassoColor}
+            aria-expanded={paletteOpen}
+            className={barBtn}
+          >
+            <Palette size={16} />
+          </button>
+          {paletteOpen &&
+            (pageIsDark ? PEN_COLORS_ON_DARK : PEN_COLORS).map((c) => (
+              <button key={c} type="button" onClick={() => recolorSelection(c)} aria-label={`${ui.annotate.lassoColor} ${c}`} data-lasso-color={c} className="flex h-9 w-7 items-center justify-center">
+                <span className="h-5 w-5 rounded-full ring-1 ring-black/15 dark:ring-white/20" style={{ background: c }} />
+              </button>
+            ))}
           <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
             <Copy size={16} />
           </button>

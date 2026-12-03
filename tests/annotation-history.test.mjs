@@ -121,3 +121,15 @@ test('scaling a selection: positions and sizes grow around the corner; limits ke
   assert.equal(lim.max, 2);
   assert.ok(lim.min > 0 && lim.min < 0.1, `shrinks to about 16 px (${lim.min})`);
 });
+
+test('recolouring: pen ink, shapes and notes change; highlighter and images keep theirs', async () => {
+  const { recolorAnnotationData: rc } = await load('../lib/workspace/lasso.ts');
+  const red = '#EF4444';
+  assert.equal(rc({ type: 'stroke', data: { tool: 'pen', color: '#000', width: 2, points: [[0, 0]] } }, red).color, red);
+  assert.equal(rc({ type: 'stroke', data: { tool: 'highlighter', color: '#FDE68A', width: 16, points: [[0, 0]] } }, red), null);
+  assert.equal(rc({ type: 'shape', data: { kind: 'line', x1: 0, y1: 0, x2: 1, y2: 1, color: '#000', width: 2 } }, red).color, red);
+  const n = rc({ type: 'text', data: { x: 0, y: 0, body: 'b', color: '#000', backgroundColor: '#FEF3C7' } }, red);
+  assert.deepEqual([n.color, n.backgroundColor, n.body], [red, '#FEF3C7', 'b'], 'only the text colour changes');
+  assert.equal(rc({ type: 'image', data: { x: 0, y: 0, width: 0.2 } }, red), null);
+  assert.equal(rc({ type: 'stroke', data: { tool: 'pen', color: red, width: 2, points: [[0, 0]] } }, red), null, 'already that colour: no change');
+});

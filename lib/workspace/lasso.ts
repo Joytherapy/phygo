@@ -192,3 +192,20 @@ export function scaleLimits(b: Bounds, w: number, h: number, minPx = 16) {
   const min = sizePx > 0 ? Math.min(1, minPx / sizePx) : 1
   return { min, max: Math.max(1, max) }
 }
+
+/**
+ * The annotation's data in another colour, or null when it keeps its own:
+ * pen ink, shapes and text notes change; highlighter strokes (their own
+ * palette) and images do not.
+ */
+export function recolorAnnotationData(a: WorkspaceAnnotation, color: string): MovableData | null {
+  if (a.type === 'stroke') {
+    const d = a.data as StrokeData
+    return d.tool === 'highlighter' || d.color === color ? null : { ...d, color }
+  }
+  if (a.type === 'shape' || a.type === 'text') {
+    const d = a.data as ShapeAnnotationData | TextAnnotationData
+    return d.color === color ? null : { ...d, color }
+  }
+  return null
+}

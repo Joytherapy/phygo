@@ -8,6 +8,8 @@
 //   - a text note is circled and moved with the lasso too, and Undo puts it back;
 //   - the corner handle scales the selection (ink and a note) from its
 //     top-left corner, saved as one step that Undo reverts;
+//   - the colour button gives the selection another colour (ink and note,
+//     not highlighter), one step that Undo reverts;
 //   - on iPad (Pencil used, so a finger scrolls): circle with the Pencil,
 //     then drag the selection with a FINGER; it moves (field test, Dec 2026:
 //     the finger used to scroll the page instead).
@@ -287,6 +289,62 @@ test('lasso: the corner handle scales ink and a note, Undo reverts it', { skip }
     await page.getByRole('button', { name: 'Annulla', exact: true }).click();
     await until(() => (noteData().fontSize ?? 14) === (note0.fontSize ?? 14) && Math.abs(noteData().x - note0.x) < 1e-4, 'scale undone (note)');
     await until(() => cur().width === data0.width, 'scale undone (ink)');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('lasso: recolour the selection, Undo reverts it', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    const svg = page.locator('svg[preserveAspectRatio="none"]').first();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    const box = await svg.boundingBox();
+    const at = (x, y) => [box.x + x, box.y + y];
+    const parse = (r) => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data);
+    const byId = (id) => fake.state.tables.workspace_annotations.find((r) => r.id === id);
+    const known = new Set(fake.state.tables.workspace_annotations.map((r) => r.id));
+
+    // A pen stroke and a highlighter stroke, far from everything else.
+    await page.getByRole('button', { name: 'Penna', exact: true }).click();
+    await page.mouse.move(...at(150, 60));
+    await page.mouse.down();
+    await page.mouse.move(...at(260, 70), { steps: 8 });
+    await page.mouse.up();
+    await until(() => live().filter((r) => !known.has(r.id)).length === 1, 'pen stroke saved');
+    const pen = live().find((r) => !known.has(r.id));
+    known.add(pen.id);
+    await page.getByRole('button', { name: 'Evidenziatore', exact: true }).click();
+    await page.mouse.move(...at(150, 110));
+    await page.mouse.down();
+    await page.mouse.move(...at(260, 110), { steps: 8 });
+    await page.mouse.up();
+    await until(() => live().filter((r) => !known.has(r.id)).length === 1, 'highlighter stroke saved');
+    const marker = live().find((r) => !known.has(r.id));
+    const pen0 = parse(pen).color;
+    const marker0 = parse(marker).color;
+
+    await page.getByRole('button', { name: /^Lazo/ }).click();
+    await page.mouse.move(...at(120, 30));
+    await page.mouse.down();
+    for (const [x, y] of [[300, 30], [300, 140], [120, 140], [120, 35]]) await page.mouse.move(...at(x, y), { steps: 6 });
+    await page.mouse.up();
+    await page.locator('[data-lasso-selection]').waitFor({ timeout: 5000 });
+    await page.getByRole('button', { name: 'Cambia colore', exact: true }).click();
+    const red = '#EF4444';
+    await page.locator(`[data-lasso-color="${red}"]`).click();
+    await until(() => parse(byId(pen.id)).color === red, 'pen stroke recoloured');
+    assert.equal(parse(byId(marker.id)).color, marker0, 'highlighter keeps its colour');
+    assert.equal(await page.locator('[data-lasso-color]').count(), 0, 'palette closes');
+    assert.ok(await page.locator('[data-lasso-selection]').count(), 'still selected');
+
+    await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+    await until(() => parse(byId(pen.id)).color === pen0, 'recolour undone');
   } finally {
     await ctx.close();
   }
