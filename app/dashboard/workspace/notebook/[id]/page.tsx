@@ -430,7 +430,8 @@ export default function WorkspaceNotebookPageRoute() {
     const blob = await exportNotebookPdf(
       pages,
       async (pageId) => (pageId === currentPage?.id ? annotations : pageCache.current.get(pageId) ?? (await loadPageAnnotations(pageId)).list),
-      onProgress
+      onProgress,
+      { cue: ui.notebook.cornellCue, notes: ui.notebook.cornellNotes, summary: ui.notebook.cornellSummary }
     )
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

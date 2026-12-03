@@ -279,7 +279,10 @@ test('Cornell page: cue column and summary drawn; stored as a ruled page with la
     await page.getByRole('button', { name: 'Nuova pagina' }).click();
     const menu = page.locator('[data-new-page-menu]');
     await menu.waitFor();
+    assert.equal(await menu.locator('[data-cornell-hint]').count(), 0, 'no explanation for other templates');
     await menu.locator('[data-new-page-template="cornell"]').click();
+    await menu.getByText('Studio (Cornell)').waitFor();
+    assert.match(await menu.locator('[data-cornell-hint]').innerText(), /parole chiave e domande.*appunti.*riassunto/is, 'what the page is for, in plain words');
     await menu.locator('[data-new-page-add]').click();
     await until(() => pages().length === before + 1, 'page added');
     const added = pages().find((p) => p.content?.layout === 'cornell');
@@ -289,6 +292,10 @@ test('Cornell page: cue column and summary drawn; stored as a ruled page with la
     await page.waitForTimeout(400);
     const s = await paperStyle(page);
     assert.equal((s.image.match(/linear-gradient/g) || []).length, 3, 'cue column, summary line, ruling');
+    // The zones are named on the page, under the ink (not touchable).
+    const labels = page.locator('[data-cornell-labels]');
+    assert.deepEqual(await labels.locator('span').allInnerTexts(), ['PAROLE CHIAVE E DOMANDE', 'APPUNTI', 'RIASSUNTO']);
+    assert.equal(await labels.evaluate((el) => getComputedStyle(el).pointerEvents), 'none');
     // Read back as Cornell.
     const res = await page.evaluate(async (nb) => (await fetch(`/api/workspace/notebooks/${nb}`)).json(), NB);
     assert.equal(res.pages.find((p) => p.id === added.id).template, 'cornell');
@@ -301,6 +308,9 @@ test('Cornell page: cue column and summary drawn; stored as a ruled page with la
     const row = fake.state.tables.workspace_notebook_pages.find((p) => p.id === added.id);
     assert.equal(row.template, 'grid');
     assert.equal(row.content.layout, undefined);
+    await page.reload();
+    await page.locator('svg[preserveAspectRatio="none"]').first().waitFor();
+    assert.equal(await page.locator('[data-cornell-labels]').count(), 0, 'no zone names on a grid page');
   } finally {
     await ctx.close();
   }

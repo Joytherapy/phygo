@@ -11,6 +11,7 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
+import { CornellZoneLabels, TemplateHint } from './CornellParts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { endPinch, penIsBusy, startPinch } from '@/lib/workspace/inkGestures'
 import { useMultiFingerTap } from '@/lib/workspace/useMultiFingerTap'
@@ -572,6 +573,7 @@ export default function NotebookPageView({
                       />
                     ))}
                   </div>
+                  <TemplateHint template={page.template} />
                 </div>
               </div>
             )}
@@ -669,6 +671,7 @@ export default function NotebookPageView({
               style={{ WebkitTouchCallout: 'none' }}
             />
           )}
+          {!photoBg && page.template === 'cornell' && <CornellZoneLabels paperWidth={paperWidth} dark={paperIsDark} />}
           {/* Under the ink: the Pencil writes on top of an image. */}
           <ImageAnnotationLayer
             annotations={imageAnnotations}

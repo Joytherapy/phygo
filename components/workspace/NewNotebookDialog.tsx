@@ -5,6 +5,7 @@
 // page) is created. Each of these can still be changed later per-page from
 // inside the notebook editor (see NotebookPageView's page-settings popover).
 
+import { TemplateHint } from './notebook/CornellParts'
 import { useVisualViewportHeight } from '@/lib/useVisualViewportHeight'
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -176,19 +177,20 @@ export default function NewNotebookDialog({
               <p className="text-xs font-medium text-ink/60 dark:text-white/50 mb-1.5">{ui.notebook.template}</p>
               <div className="grid grid-cols-5 gap-1.5">
                 {TEMPLATES.map((t) => (
-                  <button
-                    key={t}
-                    onClick={() => setTemplate(t)}
-                    title={templateLabel(t)}
-                    className={`flex h-12 items-center justify-center rounded-lg border overflow-hidden transition-colors ${
-                      template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
-                    }`}
-                    style={{ backgroundColor: paperColor }}
-                  >
-                    <TemplateSwatch template={t} dark={isDarkColor(paperColor)} />
+                  <button key={t} onClick={() => setTemplate(t)} title={templateLabel(t)} aria-pressed={template === t} data-new-notebook-template={t} className="flex flex-col items-center gap-1">
+                    <span
+                      className={`flex h-12 w-full items-center justify-center rounded-lg border overflow-hidden transition-colors ${
+                        template === t ? 'border-[#7C83FF] ring-2 ring-[#7C83FF]/20' : 'border-black/10 dark:border-white/10'
+                      }`}
+                      style={{ backgroundColor: paperColor }}
+                    >
+                      <TemplateSwatch template={t} dark={isDarkColor(paperColor)} />
+                    </span>
+                    <span className={`text-[10px] leading-tight text-center ${template === t ? 'text-[#7C83FF] font-semibold' : 'text-ink/60 dark:text-white/60'}`}>{templateLabel(t)}</span>
                   </button>
                 ))}
               </div>
+              <TemplateHint template={template} />
             </div>
 
             {error && <p className="mt-3 text-xs text-red-500">{error}</p>}

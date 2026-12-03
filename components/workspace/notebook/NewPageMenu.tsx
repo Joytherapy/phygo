@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Camera, Loader2, Plus, Upload } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { NOTEBOOK_PAGE_COLORS, type NotebookPageBackground, type NotebookPageFormat, type NotebookPageTemplate } from '@/lib/workspace/types'
+import { TemplateHint } from './CornellParts'
 import { downscaleImage, uploadWorkspaceImage } from '@/lib/workspace/uploadImage'
 
 export type NewPageOptions = { template: NotebookPageTemplate; format: NotebookPageFormat; paperColor: string }
@@ -139,6 +140,7 @@ export default function NewPageMenu({
                 </button>
               ))}
             </div>
+            <TemplateHint template={opts.template} />
           </div>
           <div>
             <p className="mb-1.5 text-[11px] font-medium text-ink/60 dark:text-white/50">{ui.notebook.paperColor}</p>

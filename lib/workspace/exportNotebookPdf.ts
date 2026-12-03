@@ -47,7 +47,9 @@ async function imageFor(key: string | undefined) {
   return url ? loadImage(url) : null
 }
 
-function drawRuling(ctx: CanvasRenderingContext2D, template: string, paper: string, H: number) {
+export type CornellLabels = { cue: string; notes: string; summary: string }
+
+function drawRuling(ctx: CanvasRenderingContext2D, template: string, paper: string, H: number, labels?: CornellLabels) {
   const dark = isDark(paper)
   const line = dark ? 'rgba(255,255,255,0.10)' : 'rgba(30,58,138,0.085)'
   const dot = dark ? 'rgba(255,255,255,0.22)' : 'rgba(30,41,59,0.22)'
@@ -61,6 +63,16 @@ function drawRuling(ctx: CanvasRenderingContext2D, template: string, paper: stri
     ctx.fillStyle = dark ? 'rgba(165,170,255,0.45)' : 'rgba(124,131,255,0.55)'
     ctx.fillRect(W * 0.28 - 1.5, 0, 3, H)
     ctx.fillRect(0, H * 0.8 - 1.5, W, 3)
+    if (labels) {
+      // The zones' names, small and faint, as on screen (CornellZoneLabels).
+      ctx.fillStyle = dark ? 'rgba(165,170,255,0.6)' : 'rgba(99,102,241,0.55)'
+      ctx.font = `600 ${Math.round(W * 0.014)}px system-ui, -apple-system, sans-serif`
+      ctx.textBaseline = 'top'
+      const pad = W * 0.012
+      ctx.fillText(labels.cue.toUpperCase(), pad, pad, W * 0.28 - 2 * pad)
+      ctx.fillText(labels.notes.toUpperCase(), W * 0.28 + pad, pad)
+      ctx.fillText(labels.summary.toUpperCase(), pad, H * 0.8 + pad)
+    }
   }
   if (template === 'grid') {
     const s = W * 0.03
@@ -183,7 +195,7 @@ function drawText(ctx: CanvasRenderingContext2D, d: TextAnnotationData, H: numbe
 }
 
 /** One page as a JPEG data URL, plus its height/width. */
-export async function renderNotebookPage(page: WorkspaceNotebookPage, annotations: WorkspaceAnnotation[]): Promise<{ jpeg: string; ratio: number }> {
+export async function renderNotebookPage(page: WorkspaceNotebookPage, annotations: WorkspaceAnnotation[], labels?: CornellLabels): Promise<{ jpeg: string; ratio: number }> {
   const content = (page.content || {}) as NotebookPageContent
   const H = Math.round(W / notebookPageRatio(content))
   const k = W / REF_W
@@ -197,7 +209,7 @@ export async function renderNotebookPage(page: WorkspaceNotebookPage, annotation
   if (content.background) {
     const bg = await imageFor(content.background.storageKey)
     if (bg) ctx.drawImage(bg, 0, 0, W, H)
-  } else drawRuling(ctx, page.template, paper, H)
+  } else drawRuling(ctx, page.template, paper, H, labels)
 
   const live = annotations.filter((a) => !a.deleted_at)
   // Images under the ink, notes on top, as on screen.
@@ -218,12 +230,13 @@ export async function renderNotebookPage(page: WorkspaceNotebookPage, annotation
 export async function exportNotebookPdf(
   pages: WorkspaceNotebookPage[],
   annotationsOf: (pageId: string) => Promise<WorkspaceAnnotation[]>,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  labels?: CornellLabels
 ): Promise<Blob> {
   const { jsPDF } = await import('jspdf')
   let doc: InstanceType<typeof jsPDF> | null = null
   for (let i = 0; i < pages.length; i++) {
-    const { jpeg, ratio } = await renderNotebookPage(pages[i], await annotationsOf(pages[i].id))
+    const { jpeg, ratio } = await renderNotebookPage(pages[i], await annotationsOf(pages[i].id), labels)
     const size: [number, number] = [PDF_W_PT, PDF_W_PT * ratio]
     const orientation = size[1] >= size[0] ? 'portrait' : 'landscape'
     if (!doc) doc = new jsPDF({ unit: 'pt', format: size, orientation, compress: true })
