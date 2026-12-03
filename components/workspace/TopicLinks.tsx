@@ -1,24 +1,29 @@
 'use client'
 
 // "Da studiare su PHYGO", at the top of the Ask PHYGO panel. The open
-// notebook's name is its topic ("Protesi di spalla"); this lists the PHYGO
-// content that already covers it (body map, condition sheets with their rehab
-// phases, clinical tests, exercises, physiology, organ pages), from
-// GET /api/workspace/topic-links. The student can change the topic with one
-// tap when the notebook's name is not a topic ("Lezione 3").
-//
-// Links only, chosen by words (lib/workspace/topicLinks.ts), no AI and no
-// patient data: study material, said so under the list. Each opens in a new
-// tab, so the notebook stays open underneath.
+// notebook's name is its topic ("Protesi di spalla"), changeable with one tap
+// ("Lezione 3" is not a topic). From GET /api/workspace/topic-links:
+//   - the study card (lib/workspace/studyCard.ts): the macro topic (Spalla:
+//     anatomy, innervation, biomechanics), the topic (the Protesi di spalla
+//     sheet: goals, assessment, precautions, red flags, phases) and the
+//     exercises, shown right here and inserted into the notebook page with one
+//     tap (as a text box), whole or one section at a time;
+//   - below, "Approfondisci su PHYGO": links to the pages with more (body map,
+//     sheets, tests, exercises, physiology, organ pages), in a new tab.
+// Excerpts and links chosen by words, no AI and no patient data: study
+// material, said so under the card.
 
 import { useEffect, useState } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, Loader2, Pencil, Search } from 'lucide-react'
+import { BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, Loader2, Pencil, Plus, Search } from 'lucide-react'
+import { useAsk } from '@/contexts/AskContext'
+import { studyCardText, type StudyCard } from '@/lib/workspace/studyCard'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage, useUiStrings } from '@/contexts/LanguageContext'
 import type { TopicItem, TopicResult, TopicSection } from '@/lib/workspace/topicLinks'
 
 const PREVIEW = 3
-const cache = new Map<string, TopicResult>()
+type TopicResponse = TopicResult & { card?: StudyCard | null }
+const cache = new Map<string, TopicResponse>()
 
 export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
   const ui = useWorkspaceUi()
@@ -31,7 +36,10 @@ export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(sourceTopic)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [result, setResult] = useState<TopicResult | null>(null)
+  const [result, setResult] = useState<TopicResponse | null>(null)
+  const { insertText } = useAsk()
+  const [inserted, setInserted] = useState<string | null>(null)
+  const [linksOpen, setLinksOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
@@ -53,6 +61,7 @@ export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
     const ctrl = new AbortController()
     setStatus('loading')
     setExpanded(new Set())
+    setInserted(null)
     fetch(`/api/workspace/topic-links?topic=${encodeURIComponent(topic)}&lang=${lang}`, { signal: ctrl.signal })
       .then(async (res) => {
         const json = await res.json().catch(() => null)
@@ -89,6 +98,15 @@ export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
   }
 
   const sections = result?.sections ?? []
+  const card = result?.card ?? null
+  const showLinks = !card || linksOpen
+  const insert = (key: string, only?: 'macro' | 'topic' | 'exercises') => {
+    if (!card || !insertText) return
+    if (insertText(studyCardText(card, only, t.sourceLabel))) {
+      setInserted(key)
+      setTimeout(() => setInserted((k) => (k === key ? null : k)), 2500)
+    }
+  }
 
   return (
     <section aria-label={t.title} className="rounded-2xl border border-[#7C83FF]/20 bg-[#7C83FF]/[0.04] dark:bg-[#7C83FF]/[0.08]">
@@ -149,9 +167,70 @@ export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
             </p>
           )}
           {status === 'error' && <p className="text-sm text-red-500">{t.error}</p>}
-          {status === 'ready' && sections.length === 0 && <p className="text-sm text-ink/55 dark:text-white/45">{t.empty}</p>}
+          {status === 'ready' && sections.length === 0 && !card && <p className="text-sm text-ink/55 dark:text-white/45">{t.empty}</p>}
+
+          {status === 'ready' && card && (
+            <div data-study-card className="space-y-2.5">
+              {insertText ? (
+                <button
+                  type="button"
+                  onClick={() => insert('all')}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-white"
+                  style={{ background: 'linear-gradient(90deg, #7C83FF 0%, #A78BFA 100%)' }}
+                >
+                  {inserted === 'all' ? <Check size={15} /> : <Plus size={15} />} {inserted === 'all' ? t.inserted : t.insert}
+                </button>
+              ) : (
+                <p className="text-[11px] text-ink/45 dark:text-white/40">{t.insertHint}</p>
+              )}
+              {card.sections.map((cs) => (
+                <article key={cs.key} data-card-section={cs.key} className="rounded-xl border border-black/[0.07] dark:border-white/10 bg-white dark:bg-white/[0.04] p-3">
+                  <div className="mb-1.5 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      {cs.subtitle && <p className="text-[10px] font-semibold uppercase tracking-wide text-[#5B63E8] dark:text-[#A5B4FF]">{cs.subtitle}</p>}
+                      <h3 className="text-sm font-semibold leading-snug text-ink dark:text-white">{cs.title}</h3>
+                    </div>
+                    {insertText && (
+                      <button
+                        type="button"
+                        onClick={() => insert(cs.key, cs.key)}
+                        aria-label={`${t.insertSection}: ${cs.title}`}
+                        className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-black/[0.08] dark:border-white/10 px-2 text-xs font-medium text-ink/70 dark:text-white/70"
+                      >
+                        {inserted === cs.key ? <Check size={12} /> : <Plus size={12} />} {t.insertSection}
+                      </button>
+                    )}
+                  </div>
+                  <ul className="space-y-1">
+                    {cs.items.map((it, i) => (
+                      <li key={i} className="text-[13px] leading-snug text-ink/80 dark:text-white/75">
+                        <span className="font-semibold text-ink dark:text-white">{it.label}:</span> {it.text}
+                      </li>
+                    ))}
+                  </ul>
+                  {cs.href && (
+                    <a href={cs.href} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#5B63E8] dark:text-[#A5B4FF]">
+                      {t.openInPhygo} <ExternalLink size={11} />
+                    </a>
+                  )}
+                </article>
+              ))}
+              {card.source && <p className="text-[11px] text-ink/45 dark:text-white/40">{t.sourceLabel}: {card.source}</p>}
+              {sections.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLinksOpen((v) => !v)}
+                  aria-expanded={linksOpen}
+                  className="flex w-full items-center justify-between gap-2 pt-1 text-left text-xs font-semibold uppercase tracking-wide text-ink/55 dark:text-white/45"
+                >
+                  {t.more} <ChevronDown size={13} className={`transition-transform ${linksOpen ? '' : '-rotate-90'}`} />
+                </button>
+              )}
+            </div>
+          )}
 
           {status === 'ready' &&
+            showLinks &&
             sections.map((section) => {
               const open = expanded.has(section.key)
               const items = open ? section.items : section.items.slice(0, PREVIEW)
@@ -199,7 +278,7 @@ export default function TopicLinks({ topic: sourceTopic }: { topic: string }) {
               )
             })}
 
-          {status === 'ready' && sections.length > 0 && <p className="text-[11px] text-ink/40 dark:text-white/35">{t.note}</p>}
+          {status === 'ready' && (sections.length > 0 || card) && <p className="text-[11px] text-ink/40 dark:text-white/35">{t.note}</p>}
         </div>
       )}
     </section>

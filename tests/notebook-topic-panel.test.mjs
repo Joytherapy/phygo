@@ -1,8 +1,12 @@
 // "Da studiare su PHYGO" in the Ask PHYGO panel of a notebook, in a real
 // browser (Playwright) against the fake Supabase, synthetic data only:
-//   - a notebook named "Protesi di spalla" shows links to the shoulder body
-//     map, the prosthesis sheet (with its rehab phases), the shoulder tests
-//     and the study-material note; no AI is called;
+//   - a notebook named "Protesi di spalla" shows the study card (Spalla as
+//     macro topic, the prosthesis sheet, the exercises of its phases) and,
+//     under "Approfondisci su PHYGO", links to the shoulder body map, the
+//     sheet (with its rehab phases) and the shoulder tests; no AI is called;
+//   - "Inserisci la scheda nel foglio" puts the card on the page as a text
+//     box, saved, tall enough to show all of it; one section can be inserted
+//     alone;
 //   - the topic can be changed in the panel; a topic with no content says so;
 //   - the condition link opens that sheet in the Conditions library;
 //   - the orthopedic tests link opens the shoulder tests.
@@ -49,13 +53,13 @@ before(async () => {
       workspace_notebook_pages: [{ id: PAGE, notebook_id: NB, position: 0, template: 'blank', content: { format: 'a4', paperColor: '#FFFFFF' }, created_at: T, updated_at: T }],
       workspace_annotations: [],
       knowledge_base: [
-        { id: 35, condition_name: 'Protesi di spalla (totale/inversa, post-operatorio)', condition_keywords: 'protesi di spalla,shoulder arthroplasty', translations: {}, goals: 'Recupero sintetico del ROM.', evidence_level: null, source: null, source_date: null },
+        { id: 35, condition_name: 'Protesi di spalla (totale/inversa, post-operatorio)', condition_keywords: 'protesi di spalla,shoulder arthroplasty', translations: {}, goals: 'Recupero sintetico del ROM.', red_flags: 'Febbre sintetica.', contraindications: 'Precauzione sintetica.', evidence_level: null, source: 'Fonte sintetica 2026', source_date: null },
         { id: 40, condition_name: 'Protesi totale di ginocchio (post-operatorio)', condition_keywords: 'protesi di ginocchio', translations: {} },
         { id: 19, condition_name: 'Capsulite adesiva (spalla congelata)', condition_keywords: 'capsulite adesiva', translations: {} },
       ],
       body_zones: [{ id: ZS, slug: 'shoulder', name: 'Spalla' }, { id: ZK, slug: 'knee', name: 'Ginocchio' }],
       body_zone_conditions: [{ zone_id: ZS, condition_id: 35 }, { zone_id: ZS, condition_id: 19 }, { zone_id: ZK, condition_id: 40 }],
-      rehab_phases: [1, 2, 3, 4].map((n) => ({ id: 900 + n, condition_id: 35, phase_number: n })),
+      rehab_phases: [1, 2, 3, 4].map((n) => ({ id: 900 + n, condition_id: 35, phase_number: n, phase_name: `Fase sintetica ${n}`, typical_duration: `${n * 4} settimane`, phase_exercises: `Esercizio sintetico della fase ${n}` })),
       physiology_concepts: [], exercises: [],
       cardiopulmonary_structures: [], oncology_structures: [], pelvic_floor_structures: [], endocrine_structures: [], urinary_structures: [], gastrointestinal_structures: [], immune_structures: [], hematology_structures: [],
       cardiopulmonary_tests: [], oncology_tests: [], pelvic_floor_tests: [], endocrine_tests: [], urinary_tests: [], gastrointestinal_tests: [], immune_tests: [], hematology_tests: [], neuro_tests: [],
@@ -87,9 +91,46 @@ test('a "Protesi di spalla" notebook links to PHYGO content in Ask PHYGO', { ski
     await page.getByRole('button', { name: 'Chiedi a PHYGO' }).first().click();
     const panel = page.locator('section[aria-label="Da studiare su PHYGO"]');
     await panel.waitFor({ timeout: 10000 });
-    await panel.getByText('Protesi di spalla (totale/inversa, post-operatorio)').waitFor({ timeout: 15000 });
+    // The study card, shown in the panel.
+    const card = panel.locator('[data-study-card]');
+    await card.waitFor({ timeout: 15000 });
+    const macro = card.locator('[data-card-section="macro"]');
+    assert.match(await macro.innerText(), /Macro argomento\s*Spalla/i);
+    assert.match(await macro.innerText(), /Anatomia: La spalla è il complesso articolare più mobile del corpo/);
+    const topic = await card.locator('[data-card-section="topic"]').innerText();
+    assert.match(topic, /Protesi di spalla \(totale\/inversa, post-operatorio\)/);
+    assert.match(topic, /Obiettivi: Recupero sintetico del ROM\./);
+    assert.match(topic, /Red flag: Febbre sintetica\./);
+    assert.match(topic, /Fasi: 1\. Fase sintetica 1 \(4 settimane\) · 2\. Fase sintetica 2/);
+    assert.match(await card.locator('[data-card-section="exercises"]').innerText(), /Fase 1: Esercizio sintetico della fase 1/);
 
-    const links = await panel.locator('a').evaluateAll((as) => as.map((a) => ({ text: a.innerText.replace(/\s+/g, ' ').trim(), href: a.getAttribute('href'), target: a.target })));
+    // Insert the whole card into the page.
+    await panel.getByRole('button', { name: 'Inserisci la scheda nel foglio' }).click();
+    await panel.getByText('Scheda inserita nel foglio').waitFor();
+    for (let i = 0; i < 50 && !fake.state.tables.workspace_annotations.some((a) => a.type === 'text'); i++) await page.waitForTimeout(100);
+    const saved = fake.state.tables.workspace_annotations.filter((a) => a.type === 'text');
+    assert.equal(saved.length, 1, 'one text box saved');
+    const data = typeof saved[0].data === 'string' ? JSON.parse(saved[0].data) : saved[0].data;
+    assert.ok(data.body.startsWith('SPALLA — Macro argomento\n• Anatomia: '), data.body.slice(0, 60));
+    assert.ok(data.body.includes('PROTESI DI SPALLA (TOTALE/INVERSA, POST-OPERATORIO) — Argomento'));
+    assert.ok(data.body.endsWith('Materiale di studio PHYGO, non indicazioni cliniche.'));
+    assert.ok(data.height > 0.1 && data.y + data.height <= 1, `height ${data.height}`);
+    const box = page.locator('[data-testid="text-note"] textarea').first();
+    await box.waitFor();
+    const fit = await box.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    assert.ok(fit.scroll <= fit.client + 4, `the whole card is visible in the box (${fit.scroll} vs ${fit.client})`);
+
+    // One section alone.
+    await panel.getByRole('button', { name: 'Inserisci: Esercizi' }).click();
+    for (let i = 0; i < 50 && fake.state.tables.workspace_annotations.filter((a) => a.type === 'text').length < 2; i++) await page.waitForTimeout(100);
+    const second = fake.state.tables.workspace_annotations.filter((a) => a.type === 'text')[1];
+    const body2 = (typeof second.data === 'string' ? JSON.parse(second.data) : second.data).body;
+    assert.ok(body2.startsWith('ESERCIZI\n• Fase 1: Esercizio sintetico della fase 1'), body2.slice(0, 60));
+
+    // The links, under "Approfondisci su PHYGO".
+    await panel.getByRole('button', { name: 'Approfondisci su PHYGO' }).click();
+    await panel.locator('[data-topic-section="conditions"]').waitFor();
+    const links = await panel.locator('[data-topic-section] a').evaluateAll((as) => as.map((a) => ({ text: a.innerText.replace(/\s+/g, ' ').trim(), href: a.getAttribute('href'), target: a.target })));
     const href = (h) => links.find((l) => l.href === h);
     assert.ok(href('/dashboard/body-map/shoulder'), 'shoulder body map');
     assert.match(href('/dashboard/conditions-library?open=35').text, /4 fasi/);
@@ -97,6 +138,7 @@ test('a "Protesi di spalla" notebook links to PHYGO content in Ask PHYGO', { ski
     assert.ok(!href('/dashboard/conditions-library?open=40'), 'no knee prosthesis');
     assert.match(href('/dashboard/clinical-tools?tab=orthopedic&region=shoulder').text, /Test ortopedici: spalla \(\d+\)/);
     assert.ok(links.every((l) => l.target === '_blank'), 'links open beside the notebook');
+    assert.ok(links.length >= 4);
     await panel.getByText('Materiale di studio della libreria PHYGO, non indicazioni cliniche.').waitFor();
     assert.ok(!fake.state.requests.some((r) => r.path.includes('chat/completions')), 'no AI call');
 
@@ -106,6 +148,7 @@ test('a "Protesi di spalla" notebook links to PHYGO content in Ask PHYGO', { ski
     await panel.getByRole('button', { name: 'Cerca' }).click();
     await panel.getByText('Nessun contenuto di PHYGO trovato', { exact: false }).waitFor({ timeout: 10000 });
     assert.equal(await panel.locator('a').count(), 0);
+    assert.equal(await panel.locator('[data-study-card]').count(), 0);
   } finally {
     await ctx.close();
   }

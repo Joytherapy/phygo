@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser } from '@/lib/workspace/authServer'
 import { serviceClient } from '@/lib/verification'
 import { buildTopicLinks, REGIONS, type Lang, type NamedRow, type TopicData, type OrthoRegion } from '@/lib/workspace/topicLinks'
+import { ZONE_ANATOMY } from '@/lib/bodyMapAnatomy'
+import { buildStudyCard, type ConditionDetail, type PhaseDetail } from '@/lib/workspace/studyCard'
 import { KNEE_TESTS, SHOULDER_TESTS, SPINE_TESTS, HIP_TESTS, ANKLE_TESTS, ELBOW_WRIST_TESTS, CERVICAL_TESTS } from '@/lib/orthopedicTestsContent'
 
 export const dynamic = 'force-dynamic'
@@ -129,9 +131,42 @@ export async function GET(request: NextRequest) {
 
   try {
     const data = await loadData(db, Boolean(service))
-    return NextResponse.json(buildTopicLinks(topic, data, lang))
+    const result = buildTopicLinks(topic, data, lang)
+    return NextResponse.json({ ...result, card: await studyCardFor(db, result, lang) })
   } catch (err) {
     console.error('topic-links error:', err instanceof Error ? err.message : err)
     return NextResponse.json({ error: 'topic_links_failed' }, { status: 500 })
   }
+}
+
+const CONDITION_FIELDS = 'id, condition_name, goals, clinical_tests, outcome_measures, contraindications, red_flags, typical_exercises, progression_criteria, source, translations'
+
+// The study card: the region's body map anatomy, the named sheet and its
+// rehab phases (in the user's language when translated), the exercises.
+async function studyCardFor(db: any, result: ReturnType<typeof buildTopicLinks>, lang: Lang) {
+  let condition: ConditionDetail | null = null
+  let phases: PhaseDetail[] = []
+  if (result.mainConditionId != null) {
+    const [{ data: row, error }, { data: phaseRows, error: phaseError }] = await Promise.all([
+      db.from('knowledge_base').select(CONDITION_FIELDS).eq('id', result.mainConditionId).maybeSingle(),
+      db.from('rehab_phases').select('phase_number, phase_name, typical_duration, phase_goals, phase_exercises, translations, condition_id').eq('condition_id', result.mainConditionId).order('phase_number', { ascending: true }),
+    ])
+    if (error) console.error('topic-links: condition read failed:', error.code, error.message)
+    if (phaseError) console.error('topic-links: phases read failed:', phaseError.code, phaseError.message)
+    const inLang = (r: any) => (r && lang !== 'it' && r.translations?.[lang] ? { ...r, ...r.translations[lang] } : r)
+    if (row) condition = inLang(row)
+    phases = ((phaseRows ?? []) as any[])
+      .filter((p) => String(p.condition_id) === String(result.mainConditionId))
+      .map(inLang)
+      .sort((a, b) => (a.phase_number ?? 0) - (b.phase_number ?? 0))
+  }
+  const zone = result.mainZone ? { ...result.mainZone, anatomy: ZONE_ANATOMY[result.mainZone.slug] ?? null } : null
+  return buildStudyCard({
+    lang,
+    zone,
+    condition,
+    phases,
+    exerciseCount: result.mainExerciseRegion?.count,
+    exerciseHref: result.mainExerciseRegion ? `/dashboard/exercise-library?region=${encodeURIComponent(result.mainExerciseRegion.region)}` : null,
+  })
 }

@@ -184,6 +184,14 @@ interface WorkspaceDict {
     phases: (count: number) => string
     physiologySystems: { muscular: string; neurological: string; cellular: string }
     systems: Record<string, string>
+    /** Study card: insert it into the notebook page. */
+    insert: string
+    inserted: string
+    insertSection: string
+    insertHint: string
+    more: string
+    openInPhygo: string
+    sourceLabel: string
   }
   notebook: {
     newPage: string
@@ -430,6 +438,7 @@ const it: WorkspaceDict = {
     phases: (n) => `${n} fasi`,
     physiologySystems: { muscular: 'Fisiologia muscolare', neurological: 'Fisiologia neurologica', cellular: 'Fisiologia cellulare' },
     systems: { cardiopulmonary: 'Cardiopolmonare', oncology: 'Oncologia', 'pelvic-floor': 'Pavimento pelvico', endocrine: 'Endocrino', urinary: 'Urinario', gastrointestinal: 'Gastrointestinale', immune: 'Immunitario', hematology: 'Ematologia', 'brain-map': 'Neurologia' },
+    insert: 'Inserisci la scheda nel foglio', inserted: 'Scheda inserita nel foglio', insertSection: 'Inserisci', insertHint: 'Apri un quaderno per inserire la scheda nel foglio.', more: 'Approfondisci su PHYGO', openInPhygo: 'Apri su PHYGO', sourceLabel: 'Fonte',
   },
 }
 
@@ -558,6 +567,7 @@ const en: WorkspaceDict = {
     phases: (n) => `${n} phases`,
     physiologySystems: { muscular: 'Muscle physiology', neurological: 'Neurophysiology', cellular: 'Cell physiology' },
     systems: { cardiopulmonary: 'Cardiopulmonary', oncology: 'Oncology', 'pelvic-floor': 'Pelvic floor', endocrine: 'Endocrine', urinary: 'Urinary', gastrointestinal: 'Gastrointestinal', immune: 'Immune', hematology: 'Hematology', 'brain-map': 'Neurology' },
+    insert: 'Insert the card into the page', inserted: 'Card inserted into the page', insertSection: 'Insert', insertHint: 'Open a notebook to insert the card into a page.', more: 'Learn more on PHYGO', openInPhygo: 'Open on PHYGO', sourceLabel: 'Source',
   },
 }
 
@@ -686,6 +696,7 @@ const es: WorkspaceDict = {
     phases: (n) => `${n} fases`,
     physiologySystems: { muscular: 'Fisiología muscular', neurological: 'Fisiología neurológica', cellular: 'Fisiología celular' },
     systems: { cardiopulmonary: 'Cardiopulmonar', oncology: 'Oncología', 'pelvic-floor': 'Suelo pélvico', endocrine: 'Endocrino', urinary: 'Urinario', gastrointestinal: 'Gastrointestinal', immune: 'Inmunitario', hematology: 'Hematología', 'brain-map': 'Neurología' },
+    insert: 'Insertar la ficha en la hoja', inserted: 'Ficha insertada en la hoja', insertSection: 'Insertar', insertHint: 'Abre un cuaderno para insertar la ficha en una hoja.', more: 'Profundiza en PHYGO', openInPhygo: 'Abrir en PHYGO', sourceLabel: 'Fuente',
   },
 }
 
@@ -814,6 +825,7 @@ const fr: WorkspaceDict = {
     phases: (n) => `${n} phases`,
     physiologySystems: { muscular: 'Physiologie musculaire', neurological: 'Neurophysiologie', cellular: 'Physiologie cellulaire' },
     systems: { cardiopulmonary: 'Cardio-pulmonaire', oncology: 'Oncologie', 'pelvic-floor': 'Plancher pelvien', endocrine: 'Endocrinien', urinary: 'Urinaire', gastrointestinal: 'Gastro-intestinal', immune: 'Immunitaire', hematology: 'Hématologie', 'brain-map': 'Neurologie' },
+    insert: 'Insérer la fiche dans la page', inserted: 'Fiche insérée dans la page', insertSection: 'Insérer', insertHint: 'Ouvrez un notebook pour insérer la fiche dans une page.', more: 'Approfondir sur PHYGO', openInPhygo: 'Ouvrir sur PHYGO', sourceLabel: 'Source',
   },
 }
 

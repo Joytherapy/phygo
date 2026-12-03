@@ -178,7 +178,17 @@ export type TopicData = {
 export type TopicItem = { title: string; href: string; subtitle?: string; zoneSlug?: string; orthoRegion?: OrthoRegion; exerciseRegion?: string; count?: number; phases?: number; system?: string }
 export type TopicSectionKey = 'anatomy' | 'conditions' | 'tests' | 'exercises' | 'physiology' | 'systems'
 export type TopicSection = { key: TopicSectionKey; items: TopicItem[] }
-export type TopicResult = { topic: string; regions: RegionKey[]; sections: TopicSection[] }
+export type TopicResult = {
+  topic: string
+  regions: RegionKey[]
+  sections: TopicSection[]
+  /** The sheet the topic names (score >= 60), for the study card. */
+  mainConditionId?: number
+  /** The body map zone of the first region named, for the study card. */
+  mainZone?: { slug: string; name: string }
+  /** exercises.body_region of the first region with exercises. */
+  mainExerciseRegion?: { region: string; count: number }
+}
 
 const MAX_CONDITIONS = 8
 const MAX_TESTS = 6
@@ -341,5 +351,16 @@ export function buildTopicLinks(topicRaw: string, data: TopicData, lang: Lang = 
   // Physiology alone (a region with nothing else) is not worth a panel.
   if (physiology.length && (sections.length || physiology.some((p) => p.title))) sections.push({ key: 'physiology', items: physiology })
 
-  return { topic, regions, sections }
+  const main = scored.find((s) => s.score >= 60)
+  const firstZoneSlug = regions.length ? REGIONS[regions[0]].zones[0] : null
+  const z = firstZoneSlug ? zoneBySlug.get(firstZoneSlug) : null
+  const ex = exercises[0]
+  return {
+    topic,
+    regions,
+    sections,
+    mainConditionId: main ? Number(main.row.id) : undefined,
+    mainZone: z ? { slug: z.slug, name: z.name } : undefined,
+    mainExerciseRegion: ex?.exerciseRegion ? { region: ex.exerciseRegion, count: ex.count ?? 0 } : undefined,
+  }
 }
