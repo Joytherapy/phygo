@@ -82,7 +82,10 @@ export default function WorkspaceNotebookPageRoute() {
     setNotebook(loadedNotebook)
     setPages(loadedPages)
 
-    const initialIndex = Math.max(0, loadedPages.findIndex((p) => p.id === loadedNotebook.last_page_id))
+    // ?page=<page id> (a search result) opens that page; otherwise the last one read.
+    const wanted = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('page') : null
+    const wantedIndex = wanted ? loadedPages.findIndex((p) => p.id === wanted) : -1
+    const initialIndex = wantedIndex >= 0 ? wantedIndex : Math.max(0, loadedPages.findIndex((p) => p.id === loadedNotebook.last_page_id))
     setPageIndex(initialIndex === -1 ? 0 : initialIndex)
     setLoading(false)
 

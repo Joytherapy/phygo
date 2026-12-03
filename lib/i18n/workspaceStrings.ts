@@ -193,6 +193,9 @@ interface WorkspaceDict {
     placeholder: string
     noResults: string
     resultsIn: string
+    inNotes: string
+    notesHint: string
+    pageN: string
   }
   insight: {
     title: string
@@ -320,7 +323,7 @@ const it: WorkspaceDict = {
   },
   tags: { addTag: 'Aggiungi tag', placeholder: 'es. Esame, Anatomia…' },
   save: { saving: 'Salvataggio…', saved: 'Salvato', offline: 'Offline — verrà sincronizzato' },
-  search: { placeholder: 'Cerca nel Workspace…', noResults: 'Nessun risultato', resultsIn: 'in' },
+  search: { placeholder: 'Cerca nel Workspace…', noResults: 'Nessun risultato', resultsIn: 'in', inNotes: 'Nelle note e nei passaggi evidenziati', notesHint: 'Cerca nelle note di testo e nei passaggi evidenziati dei PDF, non nella scrittura a mano.', pageN: 'pagina {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'I collegamenti contestuali alla Libreria PHYGO arriveranno qui.' },
   studyPanel: {
     explore: 'Esplora con PHYGO',
@@ -436,7 +439,7 @@ const en: WorkspaceDict = {
   },
   tags: { addTag: 'Add tag', placeholder: 'e.g. Exam, Anatomy…' },
   save: { saving: 'Saving…', saved: 'Saved', offline: 'Offline — will sync' },
-  search: { placeholder: 'Search Workspace…', noResults: 'No results', resultsIn: 'in' },
+  search: { placeholder: 'Search Workspace…', noResults: 'No results', resultsIn: 'in', inNotes: 'In notes and highlights', notesHint: 'Searches text notes and highlighted PDF passages, not handwriting.', pageN: 'page {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Contextual links to PHYGO Knowledge will appear here.' },
   studyPanel: {
     explore: 'Explore with PHYGO',
@@ -552,7 +555,7 @@ const es: WorkspaceDict = {
   },
   tags: { addTag: 'Añadir etiqueta', placeholder: 'ej. Examen, Anatomía…' },
   save: { saving: 'Guardando…', saved: 'Guardado', offline: 'Sin conexión — se sincronizará' },
-  search: { placeholder: 'Buscar en Workspace…', noResults: 'Sin resultados', resultsIn: 'en' },
+  search: { placeholder: 'Buscar en Workspace…', noResults: 'Sin resultados', resultsIn: 'en', inNotes: 'En notas y pasajes resaltados', notesHint: 'Busca en notas de texto y pasajes resaltados de los PDF, no en la escritura a mano.', pageN: 'página {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Los enlaces contextuales a la Biblioteca PHYGO aparecerán aquí.' },
   studyPanel: {
     explore: 'Explorar con PHYGO',
@@ -668,7 +671,7 @@ const fr: WorkspaceDict = {
   },
   tags: { addTag: 'Ajouter un tag', placeholder: 'ex. Examen, Anatomie…' },
   save: { saving: 'Enregistrement…', saved: 'Enregistré', offline: 'Hors ligne — sera synchronisé' },
-  search: { placeholder: 'Rechercher dans le Workspace…', noResults: 'Aucun résultat', resultsIn: 'dans' },
+  search: { placeholder: 'Rechercher dans le Workspace…', noResults: 'Aucun résultat', resultsIn: 'dans', inNotes: 'Dans les notes et passages surlignés', notesHint: 'Cherche dans les notes texte et les passages surlignés des PDF, pas dans l’écriture manuscrite.', pageN: 'page {n}' },
   insight: { title: 'PHYGO Insight', comingSoon: 'Les liens contextuels vers la Bibliothèque PHYGO apparaîtront ici.' },
   studyPanel: {
     explore: 'Explorer avec PHYGO',

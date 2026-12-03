@@ -36,6 +36,12 @@ export default function WorkspaceDocumentPage() {
   const [error, setError] = useState<string | null>(null)
   const [document, setDocument] = useState<WorkspaceDocument | null>(null)
   const [fileUrl, setFileUrl] = useState<string | null>(null)
+  // ?page=<n> (a search result) opens that page; otherwise the last one read.
+  const [pageFromUrl] = useState<number | null>(() => {
+    if (typeof window === 'undefined') return null
+    const n = Number(new URLSearchParams(window.location.search).get('page'))
+    return Number.isInteger(n) && n >= 1 ? n : null
+  })
   const [annotations, setAnnotations] = useState<WorkspaceAnnotation[]>([])
   const [bookmarks, setBookmarks] = useState<{ id: string; page_number: number }[]>([])
   const [userId, setUserId] = useState<string | null>(null)
@@ -331,7 +337,7 @@ export default function WorkspaceDocumentPage() {
       <div className="flex-1 min-h-0">
         <PdfViewer
           fileUrl={fileUrl}
-          initialPage={document.last_page || 1}
+          initialPage={pageFromUrl ?? (document.last_page || 1)}
           annotations={annotations}
           bookmarkedPages={new Set(bookmarks.map((b) => b.page_number))}
           onPageChange={handlePageChange}

@@ -1,10 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { FileText, FolderOpen, Loader2 } from 'lucide-react'
+import { BookOpen, FileText, FolderOpen, Highlighter, Loader2, StickyNote } from 'lucide-react'
 import WorkspaceShell from '@/components/workspace/WorkspaceShell'
 import WorkspaceHeader from '@/components/workspace/WorkspaceHeader'
 import FolderCard from '@/components/workspace/FolderCard'
@@ -17,6 +17,7 @@ import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useDashboardUi } from '@/lib/i18n/dashboardStrings'
 import { useWorkspaceMutation } from '@/lib/workspace/useWorkspaceMutation'
 import type { WorkspaceDocument, WorkspaceFolder, WorkspaceNotebook } from '@/lib/workspace/types'
+import { foldText } from '@/lib/workspace/search'
 
 export default function WorkspaceHomePage() {
   const router = useRouter()
@@ -31,10 +32,13 @@ export default function WorkspaceHomePage() {
   const [notebooks, setNotebooks] = useState<WorkspaceNotebook[]>([])
   const [recent, setRecent] = useState<WorkspaceDocument[]>([])
   const [searchQuery, setSearchQuery] = useState('')
+  const searchQueryRef = useRef(searchQuery)
+  searchQueryRef.current = searchQuery
   const [searchResults, setSearchResults] = useState<{
     folders: WorkspaceFolder[]
     documents: WorkspaceDocument[]
     notebooks: WorkspaceNotebook[]
+    notes: NoteMatch[]
   } | null>(null)
 
   const load = useCallback(async () => {
@@ -116,7 +120,7 @@ export default function WorkspaceHomePage() {
       } = await supabase.auth.getUser()
       if (!user) return
 
-      const [f, d, n] = await Promise.all([
+      const [f, d, n, m] = await Promise.all([
         supabase
           .from('workspace_folders')
           .select('*')
@@ -138,8 +142,13 @@ export default function WorkspaceHomePage() {
           .is('deleted_at', null)
           .ilike('name', `%${q}%`)
           .limit(20),
+        // Inside: text notes and highlighted PDF passages.
+        fetch(`/api/workspace/search?q=${encodeURIComponent(q)}`)
+          .then((r) => (r.ok ? r.json() : { matches: [] }))
+          .catch(() => ({ matches: [] })),
       ])
-      setSearchResults({ folders: f.data || [], documents: d.data || [], notebooks: n.data || [] })
+      if (searchQueryRef.current.trim() !== q) return // a newer search is on its way
+      setSearchResults({ folders: f.data || [], documents: d.data || [], notebooks: n.data || [], notes: (m?.matches as NoteMatch[]) || [] })
     }, 300)
     return () => clearTimeout(timeout)
   }, [searchQuery, supabase])
@@ -272,9 +281,9 @@ export default function WorkspaceHomePage() {
           <h2 className="text-sm font-semibold text-ink/60 dark:text-white/50 uppercase tracking-wide mb-3">
             {ui.search.resultsIn} Workspace
           </h2>
-          {searchResults.folders.length === 0 && searchResults.documents.length === 0 && searchResults.notebooks.length === 0 ? (
+          {searchResults.folders.length === 0 && searchResults.documents.length === 0 && searchResults.notebooks.length === 0 && searchResults.notes.length === 0 ? (
             <p className="text-sm text-ink/55 dark:text-white/40">{ui.search.noResults}</p>
-          ) : (
+          ) : searchResults.folders.length + searchResults.documents.length + searchResults.notebooks.length === 0 ? null : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4">
               {searchResults.folders.map((f) => (
                 <FolderCard
@@ -310,6 +319,35 @@ export default function WorkspaceHomePage() {
               ))}
             </div>
           )}
+          {searchResults.notes.length > 0 && (
+            <div className={searchResults.folders.length + searchResults.documents.length + searchResults.notebooks.length ? 'mt-8' : ''} data-search-notes>
+              <h3 className="text-xs font-semibold text-ink/60 dark:text-white/50 uppercase tracking-wide mb-2">{ui.search.inNotes}</h3>
+              <ul className="divide-y divide-black/[0.06] dark:divide-white/10 rounded-2xl border border-black/[0.08] dark:border-white/10 bg-white dark:bg-white/[0.03]">
+                {searchResults.notes.map((m) => (
+                  <li key={m.id}>
+                    <Link
+                      href={m.source === 'notebook' ? `/dashboard/workspace/notebook/${m.notebookId}?page=${m.pageId}` : `/dashboard/workspace/document/${m.documentId}?page=${m.page}`}
+                      className="flex items-start gap-3 px-4 py-3 hover:bg-ink/[0.03] dark:hover:bg-white/[0.04]"
+                    >
+                      <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${m.kind === 'highlight' ? 'bg-[#FFE066]/40 text-ink/70' : 'bg-[#7C83FF]/10 text-[#7C83FF]'}`}>
+                        {m.kind === 'highlight' ? <Highlighter size={14} /> : <StickyNote size={14} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm text-ink dark:text-white">
+                          <Highlight text={m.snippet} query={searchQuery.trim()} />
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-ink/55 dark:text-white/45">
+                          {m.source === 'notebook' ? <BookOpen size={11} className="mr-1 inline" /> : <FileText size={11} className="mr-1 inline" />}
+                          {m.name} · {ui.search.pageN.replace('{n}', String(m.page))}
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-4 text-xs text-ink/45 dark:text-white/35">{ui.search.notesHint}</p>
         </section>
       ) : (
         <div className="space-y-10">
@@ -407,5 +445,37 @@ export default function WorkspaceHomePage() {
         </div>
       )}
     </WorkspaceShell>
+  )
+}
+
+type NoteMatch =
+  | { kind: 'note' | 'highlight'; id: string; snippet: string; source: 'notebook'; notebookId: string; name: string; pageId: string; page: number }
+  | { kind: 'note' | 'highlight'; id: string; snippet: string; source: 'document'; documentId: string; name: string; page: number }
+
+/** `text` with the parts matching `query` (case and accents ignored) in bold. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const q = foldText(query)
+  if (!q) return <>{text}</>
+  const folded = foldText(text)
+  const parts: Array<{ s: string; hit: boolean }> = []
+  let i = 0
+  for (let at = folded.indexOf(q); at >= 0 && q.length > 0; at = folded.indexOf(q, i)) {
+    if (at > i) parts.push({ s: text.slice(i, at), hit: false })
+    parts.push({ s: text.slice(at, at + q.length), hit: true })
+    i = at + q.length
+  }
+  if (i < text.length) parts.push({ s: text.slice(i), hit: false })
+  return (
+    <>
+      {parts.map((p, k) =>
+        p.hit ? (
+          <mark key={k} className="rounded bg-[#FFE066]/60 px-0.5 text-inherit dark:bg-[#FFE066]/30">
+            {p.s}
+          </mark>
+        ) : (
+          <span key={k}>{p.s}</span>
+        )
+      )}
+    </>
   )
 }
