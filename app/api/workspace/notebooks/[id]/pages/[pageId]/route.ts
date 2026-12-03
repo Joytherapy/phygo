@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireWorkspaceUser, requireWorkspaceNotebookPageAccess } from '@/lib/workspace/authServer'
-import type { NotebookPageFormat, NotebookPageTemplate } from '@/lib/workspace/types'
-
-const VALID_TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+import type { NotebookPageFormat } from '@/lib/workspace/types'
+import { PAGE_TEMPLATES as VALID_TEMPLATES, pageOut, templateIn } from '@/lib/workspace/pageStyle'
 const VALID_FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 
 // PATCH  /api/workspace/notebooks/:notebookId/pages/:pageId -> { template?, format?, paper_color? }
@@ -23,14 +22,18 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!body) return NextResponse.json({ error: 'invalid body' }, { status: 400 })
 
   const patch: Record<string, unknown> = {}
-  if (VALID_TEMPLATES.includes(body.template)) patch.template = body.template
+  const existingContent = (page!.content || {}) as Record<string, unknown>
   if (VALID_FORMATS.includes(body.format) || typeof body.paper_color === 'string') {
-    const existingContent = (page!.content || {}) as Record<string, unknown>
     patch.content = {
       ...existingContent,
       ...(VALID_FORMATS.includes(body.format) ? { format: body.format } : {}),
       ...(typeof body.paper_color === 'string' ? { paperColor: body.paper_color } : {}),
     }
+  }
+  if (VALID_TEMPLATES.includes(body.template)) {
+    const t = templateIn(body.template, (patch.content as Record<string, unknown>) ?? existingContent)
+    patch.template = t.template
+    patch.content = t.content
   }
 
   if (Object.keys(patch).length === 0) {
@@ -46,7 +49,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   if (!data) return NextResponse.json({ error: 'not found' }, { status: 404 })
-  return NextResponse.json({ page: data })
+  return NextResponse.json({ page: pageOut(data) })
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { id: string; pageId: string } }) {

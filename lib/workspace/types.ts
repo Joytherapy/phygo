@@ -44,7 +44,7 @@ export type WorkspaceNotebook = {
   deleted_at: string | null
 }
 
-export type NotebookPageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted'
+export type NotebookPageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted' | 'cornell' // cornell: see pageStyle.ts
 
 // Page size — matches GoodNotes' own "new page" picker (Size + Color +
 // Template). `ratio` is width/height, used to size the blank paper element

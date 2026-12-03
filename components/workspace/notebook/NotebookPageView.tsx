@@ -71,7 +71,7 @@ const MAX_PAPER_WIDTH = 1000
 const MIN_ZOOM = 0.5 // pinch out to see the whole page small
 const MAX_ZOOM = 4
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
-const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted', 'cornell']
 
 /**
  * The paper's ruling (ruled, grid, dotted), as a CSS background. Faint
@@ -79,7 +79,7 @@ const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
  * strong). The spacing is a share of the paper's width, so the lines fall
  * at the same place under the ink on every screen size and zoom.
  */
-export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string } {
+export function templateBackground(template: NotebookPageTemplate, paperColor: string, paperWidth: number): { backgroundImage?: string; backgroundSize?: string; backgroundRepeat?: string } {
   const dark = isDarkColor(paperColor)
   const line = dark ? 'rgba(255,255,255,0.10)' : 'rgba(30,58,138,0.085)'
   const dot = dark ? 'rgba(255,255,255,0.22)' : 'rgba(30,41,59,0.22)'
@@ -87,6 +87,21 @@ export function templateBackground(template: NotebookPageTemplate, paperColor: s
   if (template === 'ruled') {
     const s = paperWidth * 0.036 // ~7.5 mm on A4
     return { backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`, backgroundSize: `100% ${px(s)}` }
+  }
+  if (template === 'cornell') {
+    // Cornell notes: a cue column on the left (questions, key words), the
+    // notes on the right, a summary at the bottom; ruled throughout.
+    const s = paperWidth * 0.036
+    const rule = dark ? 'rgba(165,170,255,0.45)' : 'rgba(124,131,255,0.55)'
+    return {
+      backgroundImage: [
+        `linear-gradient(to right, transparent calc(28% - 1px), ${rule} calc(28% - 1px), ${rule} calc(28% + 1px), transparent calc(28% + 1px))`,
+        `linear-gradient(to bottom, transparent calc(80% - 1px), ${rule} calc(80% - 1px), ${rule} calc(80% + 1px), transparent calc(80% + 1px))`,
+        `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`,
+      ].join(', '),
+      backgroundSize: `100% 100%, 100% 100%, 100% ${px(s)}`,
+      backgroundRepeat: 'no-repeat, no-repeat, repeat',
+    }
   }
   if (template === 'grid') {
     const s = paperWidth * 0.03 // ~6 mm on A4
@@ -361,7 +376,7 @@ export default function NotebookPageView({
   const formatLabel = (f: NotebookPageFormat) =>
     f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare
   const templateLabel = (t: NotebookPageTemplate) =>
-    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : ui.notebook.templateDotted
+    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : t === 'cornell' ? ui.notebook.templateCornell : ui.notebook.templateDotted
 
   return (
     <div

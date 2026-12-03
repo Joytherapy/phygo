@@ -176,6 +176,7 @@ interface WorkspaceDict {
     templateRuled: string
     templateGrid: string
     templateDotted: string
+    templateCornell: string
     untitled: string
     format: string
     formatA4: string
@@ -332,7 +333,7 @@ const it: WorkspaceDict = {
   },
   notebook: {
     newPage: 'Nuova pagina', duplicatePage: 'Duplica pagina', deletePage: 'Elimina pagina', template: 'Modello',
-    templateBlank: 'Bianca', templateRuled: 'A righe', templateGrid: 'A quadretti', templateDotted: 'A puntini', untitled: 'Notebook senza titolo',
+    templateBlank: 'Bianca', templateRuled: 'A righe', templateGrid: 'A quadretti', templateDotted: 'A puntini', templateCornell: 'Cornell (studio)', untitled: 'Notebook senza titolo',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Quadrato', paperColor: 'Colore del foglio',
     pageSettings: 'Impostazioni pagina', deletePageConfirm: 'Eliminare questa pagina?', lastPage: 'Il notebook deve avere almeno una pagina', pages: 'Pagine', reorderPage: 'Tieni premuto e trascina per spostare la pagina', closePages: 'Chiudi pagine', pageN: 'Pagina {n}', addPage: 'Aggiungi pagina', pageFromPhoto: 'Pagina da foto', pageFromPhotoHint: 'La foto riempie una pagina nuova: puoi scriverci sopra.', addingPage: 'Aggiungo la pagina…', addPageFailed: 'Non sono riuscito ad aggiungere la pagina. Riprova.',
   },
@@ -448,7 +449,7 @@ const en: WorkspaceDict = {
   },
   notebook: {
     newPage: 'New page', duplicatePage: 'Duplicate page', deletePage: 'Delete page', template: 'Template',
-    templateBlank: 'Blank', templateRuled: 'Ruled', templateGrid: 'Grid', templateDotted: 'Dotted', untitled: 'Untitled notebook',
+    templateBlank: 'Blank', templateRuled: 'Ruled', templateGrid: 'Grid', templateDotted: 'Dotted', templateCornell: 'Cornell (study)', untitled: 'Untitled notebook',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Square', paperColor: 'Paper color',
     pageSettings: 'Page settings', deletePageConfirm: 'Delete this page?', lastPage: 'A notebook must keep at least one page', pages: 'Pages', reorderPage: 'Press and hold, then drag to move the page', closePages: 'Close pages', pageN: 'Page {n}', addPage: 'Add page', pageFromPhoto: 'Page from a photo', pageFromPhotoHint: 'The photo fills a new page you can write on.', addingPage: 'Adding the page…', addPageFailed: 'Could not add the page. Try again.',
   },
@@ -564,7 +565,7 @@ const es: WorkspaceDict = {
   },
   notebook: {
     newPage: 'Nueva página', duplicatePage: 'Duplicar página', deletePage: 'Eliminar página', template: 'Plantilla',
-    templateBlank: 'En blanco', templateRuled: 'Rayada', templateGrid: 'Cuadriculada', templateDotted: 'Punteada', untitled: 'Cuaderno sin título',
+    templateBlank: 'En blanco', templateRuled: 'Rayada', templateGrid: 'Cuadriculada', templateDotted: 'Punteada', templateCornell: 'Cornell (estudio)', untitled: 'Cuaderno sin título',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Carta', formatSquare: 'Cuadrado', paperColor: 'Color del papel',
     pageSettings: 'Ajustes de página', deletePageConfirm: '¿Eliminar esta página?', lastPage: 'Un cuaderno debe tener al menos una página', pages: 'Páginas', reorderPage: 'Mantén pulsado y arrastra para mover la página', closePages: 'Cerrar páginas', pageN: 'Página {n}', addPage: 'Añadir página', pageFromPhoto: 'Página desde una foto', pageFromPhotoHint: 'La foto llena una página nueva en la que puedes escribir.', addingPage: 'Añadiendo la página…', addPageFailed: 'No se pudo añadir la página. Inténtalo de nuevo.',
   },
@@ -680,7 +681,7 @@ const fr: WorkspaceDict = {
   },
   notebook: {
     newPage: 'Nouvelle page', duplicatePage: 'Dupliquer la page', deletePage: 'Supprimer la page', template: 'Modèle',
-    templateBlank: 'Vierge', templateRuled: 'Lignée', templateGrid: 'Quadrillée', templateDotted: 'Pointillée', untitled: 'Notebook sans titre',
+    templateBlank: 'Vierge', templateRuled: 'Lignée', templateGrid: 'Quadrillée', templateDotted: 'Pointillée', templateCornell: 'Cornell (étude)', untitled: 'Notebook sans titre',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Carré', paperColor: 'Couleur du papier',
     pageSettings: 'Paramètres de la page', deletePageConfirm: 'Supprimer cette page ?', lastPage: 'Un notebook doit garder au moins une page', pages: 'Pages', reorderPage: 'Maintenez puis glissez pour déplacer la page', closePages: 'Fermer les pages', pageN: 'Page {n}', addPage: 'Ajouter la page', pageFromPhoto: 'Page depuis une photo', pageFromPhotoHint: 'La photo remplit une nouvelle page sur laquelle vous pouvez écrire.', addingPage: 'Ajout de la page…', addPageFailed: 'Impossible d’ajouter la page. Réessayez.',
   },

@@ -20,7 +20,7 @@ import {
 } from '@/lib/workspace/types'
 
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
-const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted', 'cornell']
 
 export default function NewNotebookDialog({
   open,
@@ -46,7 +46,7 @@ export default function NewNotebookDialog({
     f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare
 
   const templateLabel = (t: NotebookPageTemplate) =>
-    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : ui.notebook.templateDotted
+    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : t === 'cornell' ? ui.notebook.templateCornell : ui.notebook.templateDotted
 
   const reset = () => {
     setName('')
@@ -174,7 +174,7 @@ export default function NewNotebookDialog({
 
             <div className="mt-4">
               <p className="text-xs font-medium text-ink/60 dark:text-white/50 mb-1.5">{ui.notebook.template}</p>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-5 gap-1.5">
                 {TEMPLATES.map((t) => (
                   <button
                     key={t}
@@ -228,6 +228,14 @@ function TemplateSwatch({ template, dark }: { template: NotebookPageTemplate; da
         {[0, 1, 2].map((i) => (
           <div key={i} className="h-px w-full" style={{ backgroundColor: lineColor }} />
         ))}
+      </div>
+    )
+  }
+  if (template === 'cornell') {
+    return (
+      <div className="relative w-full h-full">
+        <div className="absolute inset-y-1 left-[28%] w-px" style={{ backgroundColor: 'rgba(124,131,255,0.7)' }} />
+        <div className="absolute inset-x-1 top-[78%] h-px" style={{ backgroundColor: 'rgba(124,131,255,0.7)' }} />
       </div>
     )
   }

@@ -271,3 +271,37 @@ test('notebook: pinch in below full width to see the whole page, pinch back', { 
     await ctx.close();
   }
 });
+
+test('Cornell page: cue column and summary drawn; stored as a ruled page with layout, read back as Cornell', { skip }, async () => {
+  const { ctx, page } = await open();
+  try {
+    const before = pages().length;
+    await page.getByRole('button', { name: 'Nuova pagina' }).click();
+    const menu = page.locator('[data-new-page-menu]');
+    await menu.waitFor();
+    await menu.locator('[data-new-page-template="cornell"]').click();
+    await menu.locator('[data-new-page-add]').click();
+    await until(() => pages().length === before + 1, 'page added');
+    const added = pages().find((p) => p.content?.layout === 'cornell');
+    assert.ok(added, 'layout stored in content');
+    assert.equal(added.template, 'ruled', 'the database keeps a valid template (an older app shows ruled paper)');
+    await menu.waitFor({ state: 'detached' });
+    await page.waitForTimeout(400);
+    const s = await paperStyle(page);
+    assert.equal((s.image.match(/linear-gradient/g) || []).length, 3, 'cue column, summary line, ruling');
+    // Read back as Cornell.
+    const res = await page.evaluate(async (nb) => (await fetch(`/api/workspace/notebooks/${nb}`)).json(), NB);
+    assert.equal(res.pages.find((p) => p.id === added.id).template, 'cornell');
+    // Changed to grid: the layout goes away.
+    const patched = await page.evaluate(
+      async ([nb, id]) => (await fetch(`/api/workspace/notebooks/${nb}/pages/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ template: 'grid' }) })).json(),
+      [NB, added.id]
+    );
+    assert.equal(patched.page.template, 'grid');
+    const row = fake.state.tables.workspace_notebook_pages.find((p) => p.id === added.id);
+    assert.equal(row.template, 'grid');
+    assert.equal(row.content.layout, undefined);
+  } finally {
+    await ctx.close();
+  }
+});

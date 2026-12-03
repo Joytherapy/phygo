@@ -15,7 +15,7 @@ import { downscaleImage, uploadWorkspaceImage } from '@/lib/workspace/uploadImag
 export type NewPageOptions = { template: NotebookPageTemplate; format: NotebookPageFormat; paperColor: string }
 
 const FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
-const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted']
+const TEMPLATES: NotebookPageTemplate[] = ['blank', 'ruled', 'grid', 'dotted', 'cornell']
 const MAX_FILE_BYTES = 25 * 1024 * 1024
 
 export default function NewPageMenu({
@@ -79,7 +79,7 @@ export default function NewPageMenu({
 
   const formatLabel = (f: NotebookPageFormat) => (f === 'a4' ? ui.notebook.formatA4 : f === 'letter' ? ui.notebook.formatLetter : ui.notebook.formatSquare)
   const templateLabel = (t: NotebookPageTemplate) =>
-    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : ui.notebook.templateDotted
+    t === 'blank' ? ui.notebook.templateBlank : t === 'ruled' ? ui.notebook.templateRuled : t === 'grid' ? ui.notebook.templateGrid : t === 'cornell' ? ui.notebook.templateCornell : ui.notebook.templateDotted
   const chip = (on: boolean) =>
     `rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${on ? 'border-[#7C83FF] bg-[#7C83FF]/10 text-[#7C83FF]' : 'border-black/10 dark:border-white/10 text-ink/60 dark:text-white/60'}`
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -121,7 +121,7 @@ export default function NewPageMenu({
           </div>
           <div>
             <p className="mb-1.5 text-[11px] font-medium text-ink/60 dark:text-white/50">{ui.notebook.template}</p>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-5 gap-1.5">
               {TEMPLATES.map((t) => (
                 <button
                   key={t}
