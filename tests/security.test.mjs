@@ -122,7 +122,8 @@ test('hourly limits are enforced before any AI call', async () => {
     else usage.push({ ip, request_count, window_start: now });
   };
   setUsage(`ai:analyze-scan:${people.physioA.id}`, 30);
-  setUsage(`user:${people.student.id}`, 20);
+  // Ask PHYGO counts questions per rolling day, per plan (lib/plans.ts, key ask-day:<user>).
+  setUsage(`ask-day:${people.student.id}`, 100000);
   const before = openaiCalls();
   assert.equal((await post(app.url, '/api/analyze-scan', 'physioA', { images: ['x'] })).status, 429);
   assert.equal((await post(app.url, '/api/ask-phygo', 'student', { question: 'x' })).status, 429);
