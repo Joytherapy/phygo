@@ -150,7 +150,7 @@ export default function FlashcardReview({
   const pageNo = (id: string) => pages.findIndex((p) => p.id === id) + 1
 
   return (
-    <div role="dialog" aria-label={t.title} data-flashcard-review className="fixed inset-0 z-[90] flex flex-col bg-[#F7F7FB] dark:bg-[#0D0E14]">
+    <div role="dialog" aria-label={t.title} data-flashcard-review className="fixed inset-0 z-[90] flex flex-col bg-[#F7F7FB] dark:bg-[#0D0E14] text-ink dark:text-white">
       <div className="flex items-center justify-between gap-2 border-b border-black/[0.07] dark:border-white/10 px-4 py-3">
         <div className="flex items-center gap-2">
           <GraduationCap size={18} className="text-[#7C83FF]" />

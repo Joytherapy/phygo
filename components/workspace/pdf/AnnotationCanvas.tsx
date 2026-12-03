@@ -1724,7 +1724,7 @@ export default function AnnotationCanvas({
                 setLoop(null)
               }}
               data-lasso-flashcard
-              className={`${barBtn} w-auto gap-1 px-2 text-xs font-semibold text-[#7C83FF]`}
+              className="mx-0.5 flex h-8 items-center gap-1 rounded-lg bg-[#7C83FF] px-2.5 text-xs font-semibold text-white hover:bg-[#6B72F0] transition-colors"
             >
               <GraduationCap size={16} />
               {flashcard.label}

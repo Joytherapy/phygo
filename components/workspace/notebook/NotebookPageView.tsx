@@ -13,7 +13,9 @@
 
 import ZoomLens, { LensFrame, type LensBox } from './ZoomLens'
 import FlashcardReview from './FlashcardReview'
-import type { CardArea, Flashcard } from '@/lib/workspace/flashcards'
+import { isDue, type CardArea, type Flashcard } from '@/lib/workspace/flashcards'
+
+const CARD_TIP_KEY = 'phygo.workspace.tip.flashcards'
 import LectureAudio from './LectureAudio'
 import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { CornellZoneLabels, TemplateHint } from './CornellParts'
@@ -215,8 +217,41 @@ export default function NotebookPageView({
   // Zoom window: the box of the page it writes into, and its height.
   const [lens, setLens] = useState<{ box: LensBox; h: number } | null>(null)
   const cards = onFlashcardsChange && annotationsOf
+  // Flashcards waiting for review in this notebook (made with the lasso).
+  const dueCards = useMemo(() => {
+    const now = Date.now()
+    let n = 0
+    for (const p of pages) for (const c of (p.content as { flashcards?: Flashcard[] } | null)?.flashcards || []) if (isDue(c, now)) n++
+    return n
+  }, [pages])
+  // First time in a notebook: a short tip under the Flashcard button.
+  const [cardTip, setCardTip] = useState(false)
+  // "Try it": the lasso is on and a pill says what to circle first.
+  const [cardCoach, setCardCoach] = useState(false)
+  useEffect(() => {
+    if (!cards) return
+    try { if (!window.localStorage.getItem(CARD_TIP_KEY)) setCardTip(true) } catch {}
+  }, [cards])
+  // The tip never blocks the page: touches go through it, and a touch
+  // anywhere else puts it away (seen).
+  const cardTipRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!cardTip) return
+    const away = (e: PointerEvent) => {
+      if (cardTipRef.current?.contains(e.target as Node)) return
+      if ((e.target as HTMLElement | null)?.closest?.('[data-flashcards-review]')) return
+      closeCardTip()
+    }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  })
+  const closeCardTip = () => {
+    setCardTip(false)
+    try { window.localStorage.setItem(CARD_TIP_KEY, '1') } catch {}
+  }
   const pickCardArea = async (area: CardArea) => {
     if (!onFlashcardsChange) return
+    setCardCoach(false)
     if (!cardQ || cardQ.pageId !== page.id) {
       setCardQ({ pageId: page.id, area })
       setCardNote(null)
@@ -493,16 +528,40 @@ export default function NotebookPageView({
             <ZoomIn size={15} />
           </button>
           {cards && (
-            <button
-              onClick={() => setReviewOpen(true)}
-              aria-label={ui.cards.title}
-              title={ui.cards.title}
-              data-flashcards-review
-              className="flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-medium text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
-            >
-              <GraduationCap size={15} />
-              <span className="hidden sm:inline">{ui.cards.title}</span>
-            </button>
+            <div className="relative">
+              <button
+                onClick={() => { closeCardTip(); setReviewOpen(true) }}
+                aria-label={ui.cards.button}
+                title={ui.cards.title}
+                data-flashcards-review
+                className="flex h-8 items-center justify-center gap-1 rounded-lg bg-[#7C83FF]/10 px-2 text-[12px] font-semibold text-[#7C83FF] hover:bg-[#7C83FF]/20 transition-colors"
+              >
+                <GraduationCap size={15} />
+                <span>{ui.cards.button}</span>
+                {dueCards > 0 && (
+                  <span data-flashcards-due className="ml-0.5 min-w-[18px] rounded-full bg-[#7C83FF] px-1 text-center text-[10px] leading-[18px] text-white tabular-nums">{dueCards}</span>
+                )}
+              </button>
+              {cardTip && (
+                <div ref={cardTipRef} data-flashcards-tip role="dialog" aria-label={ui.cards.tipTitle} className="pointer-events-none absolute right-0 top-10 z-50 w-[min(300px,calc(100vw-24px))] rounded-2xl border border-[#7C83FF]/30 bg-white dark:bg-[#171821] p-3 text-left text-[13px] leading-snug text-ink dark:text-white shadow-lift">
+                  <div className="absolute -top-1.5 right-6 h-3 w-3 rotate-45 border-l border-t border-[#7C83FF]/30 bg-white dark:bg-[#171821]" />
+                  <p className="mb-1.5 font-semibold text-[#7C83FF]">{ui.cards.tipTitle}</p>
+                  <ol className="mb-2.5 list-decimal space-y-1 pl-4 text-ink/80 dark:text-white/80">
+                    <li>{ui.cards.tipStep1}</li>
+                    <li>{ui.cards.tipStep2}</li>
+                    <li>{ui.cards.tipStep3}</li>
+                  </ol>
+                  <div className="pointer-events-auto flex justify-end gap-2">
+                    <button type="button" onClick={closeCardTip} data-flashcards-tip-ok className="rounded-full px-3 py-1.5 text-xs font-medium text-ink/60 dark:text-white/60 hover:bg-ink/5 dark:hover:bg-white/10">
+                      {ui.cards.tipOk}
+                    </button>
+                    <button type="button" onClick={() => { closeCardTip(); setTool('lasso'); setCardCoach(true) }} data-flashcards-tip-try className="rounded-full bg-[#7C83FF] px-3 py-1.5 text-xs font-semibold text-white">
+                      {ui.cards.tipTry}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           {onRecordingsChange && (
             <LectureAudio notebookId={notebookId} page={page} pages={pages} annotations={annotations} onRecordingsChange={onRecordingsChange} />
@@ -810,12 +869,12 @@ export default function NotebookPageView({
           }}
         />
       )}
-      {(cardNote || (cardQ && cardQ.pageId === page.id)) && (
-        <div data-flashcard-pill className="fixed left-1/2 top-20 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[#7C83FF]/30 bg-white/95 dark:bg-[#171821]/95 px-3 py-2 text-xs shadow-lift backdrop-blur">
+      {(cardNote || (cardQ && cardQ.pageId === page.id) || (cardCoach && tool === 'lasso')) && (
+        <div data-flashcard-pill className="fixed left-1/2 top-[148px] z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[#7C83FF]/40 bg-white dark:bg-[#171821] px-3.5 py-2 text-[13px] font-medium text-ink dark:text-white shadow-lift">
           <GraduationCap size={14} className="shrink-0 text-[#7C83FF]" />
-          <span>{cardNote ?? ui.cards.pickAnswer}</span>
+          <span>{cardNote ?? (cardQ && cardQ.pageId === page.id ? ui.cards.pickAnswer : ui.cards.coachQuestion)}</span>
           {!cardNote && (
-            <button type="button" onClick={() => setCardQ(null)} aria-label={ui.cards.cancel} data-flashcard-cancel className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-ink/5 dark:hover:bg-white/10">
+            <button type="button" onClick={() => { setCardQ(null); setCardCoach(false) }} aria-label={ui.cards.cancel} data-flashcard-cancel className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-ink/5 dark:hover:bg-white/10">
               <X size={12} />
             </button>
           )}

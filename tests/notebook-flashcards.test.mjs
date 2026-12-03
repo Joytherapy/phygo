@@ -114,7 +114,17 @@ test('browser: make a card with the lasso, review it with the Cornell page', { s
     const svg = pg.locator('svg[preserveAspectRatio="none"]').first();
     await svg.waitFor({ timeout: 30000 });
     await pg.waitForTimeout(800);
-    await pg.getByRole('button', { name: /^Lazo/ }).click();
+    // First time: a tip under the Flashcard button; "Prova ora" takes the lasso.
+    const tip = pg.locator('[data-flashcards-tip]');
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /Nuovo: le flashcard[\s\S]*cerchia una domanda[\s\S]*Crea flashcard/);
+    assert.equal(await pg.locator('[data-flashcards-review]').innerText(), 'Flashcard', 'the button says what it is');
+    assert.equal(await pg.locator('[data-flashcards-due]').count(), 0, 'no badge without cards to review');
+    await tip.locator('[data-flashcards-tip-try]').click();
+    assert.equal(await tip.count(), 0);
+    assert.equal(await pg.evaluate(() => localStorage.getItem('phygo.workspace.tip.flashcards')), '1', 'the tip shows once');
+    assert.equal(await pg.getByRole('button', { name: /^Lazo/ }).getAttribute('aria-pressed'), 'true', 'the lasso is on');
+    assert.match(await pg.locator('[data-flashcard-pill]').innerText(), /Cerchia col lazo la domanda/);
     const box = await svg.boundingBox();
     const at = (fx, fy) => [box.x + fx * box.width, box.y + fy * box.height];
     const loop = async (y0, y1) => {
@@ -125,19 +135,20 @@ test('browser: make a card with the lasso, review it with the Cornell page', { s
     };
     await loop(0.1, 0.25);
     const make = pg.locator('[data-lasso-flashcard]');
-    assert.equal(await make.innerText(), 'Domanda');
+    assert.equal(await make.innerText(), 'Crea flashcard');
     await make.click();
     assert.equal(await pg.locator('[data-lasso-empty]').count(), 0, 'the lasso is cleared, no "nothing here" note');
     const pill = pg.locator('[data-flashcard-pill]');
-    assert.match(await pill.innerText(), /ora cerchia la risposta/);
+    assert.match(await pill.innerText(), /Ora cerchia la risposta/);
     await loop(0.42, 0.62);
-    assert.equal(await make.innerText(), 'Risposta');
+    assert.equal(await make.innerText(), 'È la risposta');
     await make.click();
     await until(() => content(P1).flashcards?.length === 1, 'card kept on the page');
     const card = content(P1).flashcards[0];
     assert.ok(card.q.y < 0.15 && card.q.y + card.q.h > 0.18 && card.q.y + card.q.h < 0.25, JSON.stringify(card.q));
     assert.ok(card.a.y < 0.5 && card.a.y + card.a.h > 0.55, JSON.stringify(card.a));
     await pg.getByText('Flashcard creata').waitFor();
+    assert.equal(await pg.locator('[data-flashcards-due]').innerText(), '1', 'badge: one card to review');
 
     await pg.locator('[data-flashcards-review]').click();
     const review = pg.locator('[data-flashcard-review]');
@@ -178,6 +189,21 @@ test('browser: make a card with the lasso, review it with the Cornell page', { s
     await review.locator('[data-review-all]').click();
     await review.locator('[data-review-card]').waitFor();
     assert.match(await review.locator('[data-review-left]').innerText(), /^2 /);
+    // Another device: the tip lets the page through, and a touch elsewhere puts it away.
+    const ctx2 = await browser.newContext({ viewport: { width: 1180, height: 820 }, locale: 'it-IT', reducedMotion: 'reduce' });
+    await ctx2.addCookies([{ name, value, url: app.url }]);
+    const pg2 = await ctx2.newPage();
+    pg2.on('pageerror', (e) => errors.push(String(e)));
+    await pg2.goto(`${app.url}/dashboard/workspace/notebook/${NB}?page=${P1}`);
+    await pg2.locator('[data-flashcards-tip]').waitFor({ timeout: 30000 });
+    assert.equal(await pg2.locator('[data-flashcards-due]').count(), 0, 'all reviewed: nothing due, no badge');
+    const tb = await pg2.locator('[data-flashcards-tip]').boundingBox();
+    const under = await pg2.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('[data-flashcards-tip]'), [tb.x + 20, tb.y + 40]);
+    assert.equal(under, false, 'the tip text does not catch touches');
+    await pg2.getByRole('button', { name: /^Lazo/ }).click();
+    await pg2.locator('[data-flashcards-tip]').waitFor({ state: 'detached' });
+    assert.equal(await pg2.evaluate(() => localStorage.getItem('phygo.workspace.tip.flashcards')), '1');
+    await ctx2.close();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -125,6 +125,7 @@ export default function AnnotationToolbar({
     onPointerDown: () => choose(t),
     onClick: () => choose(t),
     'data-tool': t,
+    'aria-pressed': tool === t,
   })
   const btn = (active: boolean) =>
     `flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
