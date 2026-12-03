@@ -4,7 +4,7 @@ import type { NotebookPageFormat } from '@/lib/workspace/types'
 import { PAGE_TEMPLATES as VALID_TEMPLATES, pageOut, templateIn } from '@/lib/workspace/pageStyle'
 const VALID_FORMATS: NotebookPageFormat[] = ['a4', 'letter', 'square']
 
-// PATCH  /api/workspace/notebooks/:notebookId/pages/:pageId -> { template?, format?, paper_color? }
+// PATCH  /api/workspace/notebooks/:notebookId/pages/:pageId -> { template?, format?, paper_color?, bookmarked? }
 //        (paper settings are changed per page, exactly like GoodNotes lets
 //        you re-pick size/color/template for a page you've already made)
 // DELETE /api/workspace/notebooks/:notebookId/pages/:pageId -> hard delete
@@ -29,6 +29,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       ...(VALID_FORMATS.includes(body.format) ? { format: body.format } : {}),
       ...(typeof body.paper_color === 'string' ? { paperColor: body.paper_color } : {}),
     }
+  }
+  if (typeof body.bookmarked === 'boolean') {
+    const { bookmarked: _was, ...rest } = ((patch.content as Record<string, unknown>) ?? existingContent)
+    patch.content = body.bookmarked ? { ...rest, bookmarked: true } : rest
   }
   if (VALID_TEMPLATES.includes(body.template)) {
     const t = templateIn(body.template, (patch.content as Record<string, unknown>) ?? existingContent)

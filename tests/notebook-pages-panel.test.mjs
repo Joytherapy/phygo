@@ -226,3 +226,42 @@ test('browser: a page makes way only once the lifted one covers half of it, goin
     await browser.close();
   }
 });
+
+test('bookmarks: mark a page, see the ribbon, list only marked pages, unmark', { skip: noBrowser }, async () => {
+  const browser = await playwright.chromium.launch({ executablePath: CHROMIUM });
+  const row = (id) => fake.state.tables.workspace_notebook_pages.find((p) => p.id === id);
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+    const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+    await ctx.addCookies([{ name, value, url: app.url }]);
+    const pg = await ctx.newPage();
+    await pg.goto(`${app.url}/dashboard/workspace/notebook/${NB}?page=${P(2)}`);
+    const mark = pg.locator('[data-page-bookmark]');
+    await mark.waitFor({ timeout: 20000 });
+    assert.equal(await mark.getAttribute('aria-pressed'), 'false');
+    await mark.click();
+    for (let i = 0; i < 50 && !row(P(2)).content?.bookmarked; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(row(P(2)).content.bookmarked, true, 'saved on the page');
+    assert.equal(await mark.getAttribute('aria-pressed'), 'true');
+
+    await pg.getByRole('button', { name: 'Pagine', exact: true }).click();
+    const panel = pg.locator('[data-page-thumbnails]');
+    await panel.locator('[data-thumb-id]').nth(2).waitFor();
+    assert.equal(await panel.locator('[data-thumb-bookmarked]').count(), 1, 'one ribbon');
+    await panel.locator('[data-thumbs-only-bookmarked]').click();
+    assert.equal(await panel.locator('[data-thumb-id]').count(), 1, 'only the marked page');
+    assert.equal(await panel.locator('[data-thumb-id]').first().getAttribute('data-thumb-id'), P(2));
+    await panel.locator('[data-thumbs-only-bookmarked]').click();
+    assert.equal(await panel.locator('[data-thumb-id]').count(), 3, 'all pages again');
+
+    // Survives a reload, then unmark.
+    await pg.reload();
+    await mark.waitFor({ timeout: 20000 });
+    assert.equal(await mark.getAttribute('aria-pressed'), 'true');
+    await mark.click();
+    for (let i = 0; i < 50 && row(P(2)).content?.bookmarked; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(row(P(2)).content.bookmarked, undefined, 'unmarked');
+  } finally {
+    await browser.close();
+  }
+});

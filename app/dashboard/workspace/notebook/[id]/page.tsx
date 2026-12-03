@@ -294,7 +294,7 @@ export default function WorkspaceNotebookPageRoute() {
     runEffect(effect)
   }
 
-  const handleChangePageSettings = async (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => {
+  const handleChangePageSettings = async (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string; bookmarked?: boolean }) => {
     if (!currentPage) return
     setPages((prev) =>
       prev.map((p) =>
@@ -302,7 +302,12 @@ export default function WorkspaceNotebookPageRoute() {
           ? {
               ...p,
               template: patch.template ?? p.template,
-              content: { ...p.content, ...(patch.format ? { format: patch.format } : {}), ...(patch.paperColor ? { paperColor: patch.paperColor } : {}) },
+              content: {
+                ...p.content,
+                ...(patch.format ? { format: patch.format } : {}),
+                ...(patch.paperColor ? { paperColor: patch.paperColor } : {}),
+                ...(patch.bookmarked !== undefined ? { bookmarked: patch.bookmarked || undefined } : {}),
+              },
             }
           : p
       )
@@ -310,7 +315,7 @@ export default function WorkspaceNotebookPageRoute() {
     await fetch(`/api/workspace/notebooks/${params.id}/pages/${currentPage.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ template: patch.template, format: patch.format, paper_color: patch.paperColor }),
+      body: JSON.stringify({ template: patch.template, format: patch.format, paper_color: patch.paperColor, bookmarked: patch.bookmarked }),
     })
   }
 

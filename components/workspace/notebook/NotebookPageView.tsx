@@ -24,6 +24,8 @@ import {
   Maximize,
   Minimize,
   Loader2,
+  Bookmark,
+  BookmarkCheck,
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -154,7 +156,7 @@ export default function NotebookPageView({
   onReplaceAnnotations: (removeIds: string[], add: NotebookCreatableAnnotation[]) => string[]
   /** One undoable lasso move. */
   onMoveAnnotations: (updates: Array<{ id: string; data: WorkspaceAnnotation['data'] }>) => void
-  onChangePageSettings: (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string }) => void
+  onChangePageSettings: (patch: { template?: NotebookPageTemplate; format?: NotebookPageFormat; paperColor?: string; bookmarked?: boolean }) => void
   savingStatus: 'idle' | 'saving' | 'saved'
   canUndo: boolean
   canRedo: boolean
@@ -417,6 +419,16 @@ export default function NotebookPageView({
             className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-ink/5 dark:hover:bg-white/10 disabled:opacity-30 transition-colors"
           >
             <ChevronRight size={15} />
+          </button>
+          <button
+            onClick={() => onChangePageSettings({ bookmarked: !content.bookmarked })}
+            aria-label={ui.reader.bookmarkPage}
+            aria-pressed={!!content.bookmarked}
+            title={content.bookmarked ? ui.reader.bookmarked : ui.reader.bookmarkPage}
+            data-page-bookmark
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+          >
+            {content.bookmarked ? <BookmarkCheck size={15} className="text-[#7C83FF]" /> : <Bookmark size={15} />}
           </button>
         </div>
 

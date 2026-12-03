@@ -79,6 +79,8 @@ export type NotebookPageContent = {
    *  takes the photo's shape, the photo fills it edge to edge, under the
    *  ink, and it is not an annotation (it can't be moved or erased). */
   background?: NotebookPageBackground
+  /** Bookmarked (ribbon on the thumbnail; the pages panel can list only these). */
+  bookmarked?: boolean
 }
 
 export type NotebookPageBackground = { storageKey: string; naturalWidth: number; naturalHeight: number }
