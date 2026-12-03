@@ -1,5 +1,6 @@
 'use client'
 
+import type { Flashcard } from '@/lib/workspace/flashcards'
 import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
@@ -424,13 +425,17 @@ export default function WorkspaceNotebookPageRoute() {
     if (openId) setPageIndex(Math.max(0, freshPages.findIndex((p) => p.id === openId)))
   }
 
+  // Any page's annotations: the one on screen, else cached, else loaded.
+  const annotationsOf = async (pageId: string) =>
+    pageId === currentPage?.id ? annotations : pageCache.current.get(pageId) ?? (await loadPageAnnotations(pageId)).list
+
   // The whole notebook as a PDF (drawn on the device, see exportNotebookPdf).
   const handleExportPdf = async (onProgress: (done: number, total: number) => void) => {
     if (!notebook) return
     const { exportNotebookPdf } = await import('@/lib/workspace/exportNotebookPdf')
     const blob = await exportNotebookPdf(
       pages,
-      async (pageId) => (pageId === currentPage?.id ? annotations : pageCache.current.get(pageId) ?? (await loadPageAnnotations(pageId)).list),
+      annotationsOf,
       onProgress,
       { cue: ui.notebook.cornellCue, notes: ui.notebook.cornellNotes, summary: ui.notebook.cornellSummary }
     )
@@ -443,6 +448,12 @@ export default function WorkspaceNotebookPageRoute() {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
+
+  const handleFlashcardsChange = useCallback((pageId: string, update: (list: Flashcard[]) => Flashcard[]) => {
+    setPages((prev) =>
+      prev.map((p) => (p.id === pageId ? { ...p, content: { ...p.content, flashcards: update(((p.content as { flashcards?: Flashcard[] }).flashcards) || []) } } : p))
+    )
+  }, [])
 
   const handleRecordingsChange = useCallback((pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => {
     setPages((prev) =>
@@ -539,6 +550,8 @@ export default function WorkspaceNotebookPageRoute() {
             onGoToPage={(id) => setPageIndex(Math.max(0, pages.findIndex((p) => p.id === id)))}
             onReorderPages={handleReorderPages}
             onRecordingsChange={handleRecordingsChange}
+            onFlashcardsChange={handleFlashcardsChange}
+            annotationsOf={annotationsOf}
           />
         )}
       </div>

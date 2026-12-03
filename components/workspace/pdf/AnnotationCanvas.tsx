@@ -49,7 +49,7 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { ClipboardCopy, ClipboardPaste, Copy, Crop, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
+import { ClipboardCopy, ClipboardPaste, Copy, Crop, GraduationCap, Loader2, Palette, Scissors, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import { isRepeat, outlineToPath, strokeOptions } from '@/lib/workspace/inkPath'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
@@ -262,6 +262,7 @@ export default function AnnotationCanvas({
   boxes = [],
   pageIsDark = false,
   eraserSize = 26,
+  flashcard,
 }: {
   annotations: WorkspaceAnnotation[] // this page's 'stroke' + 'shape' annotations only
   tool: AnnotationTool
@@ -282,6 +283,9 @@ export default function AnnotationCanvas({
   pageIsDark?: boolean
   /** On-screen diameter (px) of the eraser. */
   eraserSize?: number
+  /** Notebooks: the lasso selection can become a flashcard's question, then
+   *  its answer (the area it covers, 0..1 of the page). */
+  flashcard?: { label: string; onPick: (area: { x: number; y: number; w: number; h: number }) => void }
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -1693,6 +1697,24 @@ export default function AnnotationCanvas({
             <span role="status" className="px-2 text-xs text-red-600 dark:text-red-400">
               {ui.annotate.lassoToTextFailed}
             </span>
+          )}
+          {flashcard && selectedBounds && (
+            <button
+              type="button"
+              onClick={() => {
+                const pad = 0.01
+                const x = Math.max(0, selectedBounds.minX - pad)
+                const y = Math.max(0, selectedBounds.minY - pad)
+                flashcard.onPick({ x, y, w: Math.min(1, selectedBounds.maxX + pad) - x, h: Math.min(1, selectedBounds.maxY + pad) - y })
+                setSelected([])
+                setLoop(null)
+              }}
+              data-lasso-flashcard
+              className={`${barBtn} w-auto gap-1 px-2 text-xs font-semibold text-[#7C83FF]`}
+            >
+              <GraduationCap size={16} />
+              {flashcard.label}
+            </button>
           )}
           <button type="button" onClick={copySelection} aria-label={ui.annotate.lassoCopy} title={ui.annotate.lassoCopy} data-lasso-copy className={barBtn}>
             {copiedFlash ? <span className="px-1 text-xs font-medium text-[#7C83FF]">{ui.annotate.lassoCopied}</span> : <ClipboardCopy size={16} />}

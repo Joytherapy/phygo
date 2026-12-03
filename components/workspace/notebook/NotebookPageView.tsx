@@ -11,6 +11,8 @@
 // (target_type='notebook_page', target_id=this page's id), never baked
 // into the page itself.
 
+import FlashcardReview from './FlashcardReview'
+import type { CardArea, Flashcard } from '@/lib/workspace/flashcards'
 import LectureAudio from './LectureAudio'
 import type { LectureRecording } from '@/lib/workspace/lectureRecording'
 import { CornellZoneLabels, TemplateHint } from './CornellParts'
@@ -30,6 +32,8 @@ import {
   Bookmark,
   BookmarkCheck,
   Download,
+  GraduationCap,
+  X,
 } from 'lucide-react'
 import {
   NOTEBOOK_PAGE_COLORS,
@@ -150,6 +154,8 @@ export default function NotebookPageView({
   onGoToPage,
   onReorderPages,
   onRecordingsChange,
+  onFlashcardsChange,
+  annotationsOf,
 }: {
   page: WorkspaceNotebookPage
   pageIndex: number
@@ -182,6 +188,10 @@ export default function NotebookPageView({
   onReorderPages: (order: string[]) => void
   /** A page's lecture recordings changed (added or deleted). */
   onRecordingsChange?: (pageId: string, update: (list: LectureRecording[]) => LectureRecording[]) => void
+  /** A page's flashcards changed (made with the lasso, reviewed, deleted). */
+  onFlashcardsChange?: (pageId: string, update: (list: Flashcard[]) => Flashcard[]) => void
+  /** Any page's annotations (for drawing the flashcards in review). */
+  annotationsOf?: (pageId: string) => Promise<WorkspaceAnnotation[]>
 }) {
   const ui = useWorkspaceUi()
   const [exporting, setExporting] = useState<{ done: number; total: number } | null>(null)
@@ -196,6 +206,30 @@ export default function NotebookPageView({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [thumbsOpen, setThumbsOpen] = useState(false)
+  // Flashcard being made: its question area (on this page), waiting for the answer.
+  const [cardQ, setCardQ] = useState<{ pageId: string; area: CardArea } | null>(null)
+  const [cardNote, setCardNote] = useState<string | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const cards = onFlashcardsChange && annotationsOf
+  const pickCardArea = async (area: CardArea) => {
+    if (!onFlashcardsChange) return
+    if (!cardQ || cardQ.pageId !== page.id) {
+      setCardQ({ pageId: page.id, area })
+      setCardNote(null)
+      return
+    }
+    const card = { id: crypto.randomUUID(), q: cardQ.area, a: area }
+    setCardQ(null)
+    const res = await fetch(`/api/workspace/notebooks/${notebookId}/pages/${page.id}/flashcards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(card),
+    }).catch(() => null)
+    if (!res?.ok) return setCardNote(ui.cards.createFailed)
+    onFlashcardsChange(page.id, (list) => [...list.filter((c) => c.id !== card.id), card])
+    setCardNote(ui.cards.created)
+    setTimeout(() => setCardNote((n) => (n === ui.cards.created ? null : n)), 2500)
+  }
   const containerRef = useRef<HTMLDivElement>(null)
   const settingsRef = useRef<HTMLDivElement>(null)
   const paperWrapRef = useRef<HTMLDivElement>(null)
@@ -444,6 +478,18 @@ export default function NotebookPageView({
         </div>
 
         <div className="flex items-center gap-1">
+          {cards && (
+            <button
+              onClick={() => setReviewOpen(true)}
+              aria-label={ui.cards.title}
+              title={ui.cards.title}
+              data-flashcards-review
+              className="flex h-8 items-center justify-center gap-1 rounded-lg px-1.5 text-[12px] font-medium text-ink/60 dark:text-white/50 hover:bg-ink/5 dark:hover:bg-white/10 transition-colors"
+            >
+              <GraduationCap size={15} />
+              <span className="hidden sm:inline">{ui.cards.title}</span>
+            </button>
+          )}
           {onRecordingsChange && (
             <LectureAudio notebookId={notebookId} page={page} pages={pages} annotations={annotations} onRecordingsChange={onRecordingsChange} />
           )}
@@ -700,6 +746,7 @@ export default function NotebookPageView({
             boxes={boxAnnotations}
             pageIsDark={paperIsDark}
             eraserSize={eraserSize}
+            flashcard={cards ? { label: cardQ && cardQ.pageId === page.id ? ui.cards.makeAnswer : ui.cards.makeQuestion, onPick: pickCardArea } : undefined}
           />
           <TextAnnotationLayer
             annotations={textAnnotations}
@@ -724,6 +771,27 @@ export default function NotebookPageView({
         <NoteSelectionPopup containerRef={paperWrapRef} enabled={tool === 'select'} />
       </div>
       </div>
+      {(cardNote || (cardQ && cardQ.pageId === page.id)) && (
+        <div data-flashcard-pill className="fixed left-1/2 top-20 z-50 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full border border-[#7C83FF]/30 bg-white/95 dark:bg-[#171821]/95 px-3 py-2 text-xs shadow-lift backdrop-blur">
+          <GraduationCap size={14} className="shrink-0 text-[#7C83FF]" />
+          <span>{cardNote ?? ui.cards.pickAnswer}</span>
+          {!cardNote && (
+            <button type="button" onClick={() => setCardQ(null)} aria-label={ui.cards.cancel} data-flashcard-cancel className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-ink/5 dark:hover:bg-white/10">
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+      {reviewOpen && onFlashcardsChange && annotationsOf && (
+        <FlashcardReview
+          notebookId={notebookId}
+          pages={pages}
+          annotationsOf={annotationsOf}
+          onClose={() => setReviewOpen(false)}
+          onFlashcardsChange={onFlashcardsChange}
+          onGoToPage={onGoToPage}
+        />
+      )}
     </div>
   )
 }

@@ -202,6 +202,33 @@ interface WorkspaceDict {
     addingPage: string
     addPageFailed: string
   }
+  cards: {
+    title: string
+    left: string
+    close: string
+    preparing: string
+    noneTitle: string
+    howTo: string
+    doneTitle: string
+    nothingDue: string
+    reviewAll: string
+    question: string
+    answer: string
+    pageN: string
+    showAnswer: string
+    again: string
+    knew: string
+    tryFirst: string
+    openPage: string
+    delete: string
+    confirmDelete: string
+    makeQuestion: string
+    makeAnswer: string
+    pickAnswer: string
+    cancel: string
+    created: string
+    createFailed: string
+  }
   audio: {
     title: string
     hint: string
@@ -373,7 +400,10 @@ const it: WorkspaceDict = {
     templateBlank: 'Bianca', templateRuled: 'A righe', templateGrid: 'A quadretti', templateDotted: 'A puntini', templateCornell: 'Studio (Cornell)', cornellHint: 'Pagina per studiare: a sinistra parole chiave e domande, a destra gli appunti della lezione, in basso il riassunto. Per ripassare copri gli appunti e rispondi alle domande.', cornellCue: 'Parole chiave e domande', cornellNotes: 'Appunti', cornellSummary: 'Riassunto', untitled: 'Notebook senza titolo',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Quadrato', paperColor: 'Colore del foglio',
     pageSettings: 'Impostazioni pagina', deletePageConfirm: 'Eliminare questa pagina?', lastPage: 'Il notebook deve avere almeno una pagina', pages: 'Pagine', reorderPage: 'Tieni premuto e trascina per spostare la pagina', closePages: 'Chiudi pagine', onlyBookmarked: 'Solo pagine con segnalibro', pageN: 'Pagina {n}', addPage: 'Aggiungi pagina', pageFromPhoto: 'Pagina da foto', pageFromPhotoHint: 'La foto riempie una pagina nuova: puoi scriverci sopra.', addingPage: 'Aggiungo la pagina…', addPageFailed: 'Non sono riuscito ad aggiungere la pagina. Riprova.',
-  },  audio: {
+  },  cards: {
+    title: "Ripassa", left: "{n} da ripassare", close: "Chiudi", preparing: "Preparo le carte…", noneTitle: "Non hai ancora flashcard in questo quaderno", howTo: "Per crearne una: con il lazo cerchia la domanda e tocca «Domanda», poi cerchia la risposta e tocca «Risposta». Ogni pagina Studio (Cornell) con domande a sinistra e appunti a destra diventa da sola una flashcard.", doneTitle: "Fatto! Hai ripassato {n} carte.", nothingDue: "Per oggi non hai niente da ripassare.", reviewAll: "Ripassa tutte ({n})", question: "Domanda", answer: "Risposta", pageN: "pag. {n}", showAnswer: "Mostra la risposta", again: "Da ripassare", knew: "Lo sapevo", tryFirst: "Prova a rispondere, poi guarda la risposta.", openPage: "Apri la pagina", delete: "Elimina flashcard", confirmDelete: "Elimina", makeQuestion: "Domanda", makeAnswer: "Risposta", pickAnswer: "Flashcard: ora cerchia la risposta col lazo e tocca «Risposta».", cancel: "Annulla", created: "Flashcard creata", createFailed: "Flashcard non salvata. Riprova.",
+  },
+  audio: {
     title: "Registra la lezione", hint: "Registra l'audio mentre scrivi. Poi, riascoltando, tocca i pallini gialli sulla barra: senti cosa si diceva quando hai scritto quella parte.", record: "Inizia a registrare", recording: "Sto registrando", paused: "In pausa", pause: "Pausa", resume: "Riprendi", stop: "Ferma", saving: "Salvo la registrazione…", saveFailed: "Registrazione non salvata. Riprova.", sessionExpired: "Sessione scaduta: accedi di nuovo.", retry: "Riprova", micDenied: "Serve il permesso del microfono: consentilo nelle impostazioni del browser.", notSupported: "Questo dispositivo non può registrare audio qui.", recordings: "Registrazioni", play: "Ascolta", delete: "Elimina registrazione", confirmDelete: "Elimina", deleteFailed: "Non sono riuscito a eliminarla. Riprova.", pageN: "pag. {n}", position: "Posizione", speed: "Velocità", close: "Chiudi", jumpToWriting: "Vai a quando hai scritto", marksHint: "Pallini gialli: i momenti in cui hai scritto su questa pagina. Toccane uno.", noMarks: "Su questa pagina non hai scritto durante questa registrazione.", noMarksOtherPage: "Vai alla pagina dove hai registrato per vedere i momenti in cui hai scritto.", playFailed: "Non riesco a riprodurre la registrazione.",
   },
 
@@ -492,7 +522,10 @@ const en: WorkspaceDict = {
     templateBlank: 'Blank', templateRuled: 'Ruled', templateGrid: 'Grid', templateDotted: 'Dotted', templateCornell: 'Study (Cornell)', cornellHint: 'A page made for studying: key words and questions on the left, lecture notes on the right, a summary at the bottom. To review, cover the notes and answer the questions.', cornellCue: 'Key words & questions', cornellNotes: 'Notes', cornellSummary: 'Summary', untitled: 'Untitled notebook',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Square', paperColor: 'Paper color',
     pageSettings: 'Page settings', deletePageConfirm: 'Delete this page?', lastPage: 'A notebook must keep at least one page', pages: 'Pages', reorderPage: 'Press and hold, then drag to move the page', closePages: 'Close pages', onlyBookmarked: 'Bookmarked pages only', pageN: 'Page {n}', addPage: 'Add page', pageFromPhoto: 'Page from a photo', pageFromPhotoHint: 'The photo fills a new page you can write on.', addingPage: 'Adding the page…', addPageFailed: 'Could not add the page. Try again.',
-  },  audio: {
+  },  cards: {
+    title: "Review", left: "{n} to review", close: "Close", preparing: "Preparing the cards…", noneTitle: "No flashcards in this notebook yet", howTo: "To make one: circle the question with the lasso and tap \"Question\", then circle the answer and tap \"Answer\". Every Study (Cornell) page with questions on the left and notes on the right is a flashcard by itself.", doneTitle: "Done! You reviewed {n} cards.", nothingDue: "Nothing to review today.", reviewAll: "Review all ({n})", question: "Question", answer: "Answer", pageN: "p. {n}", showAnswer: "Show the answer", again: "Again", knew: "I knew it", tryFirst: "Try to answer, then look at the answer.", openPage: "Open the page", delete: "Delete flashcard", confirmDelete: "Delete", makeQuestion: "Question", makeAnswer: "Answer", pickAnswer: "Flashcard: now circle the answer with the lasso and tap \"Answer\".", cancel: "Cancel", created: "Flashcard created", createFailed: "Flashcard not saved. Try again.",
+  },
+  audio: {
     title: "Record the lecture", hint: "Record audio while you write. When you listen back, tap the yellow dots on the bar to hear what was said when you wrote that part.", record: "Start recording", recording: "Recording", paused: "Paused", pause: "Pause", resume: "Resume", stop: "Stop", saving: "Saving the recording…", saveFailed: "Recording not saved. Try again.", sessionExpired: "Session expired: sign in again.", retry: "Try again", micDenied: "Microphone permission needed: allow it in your browser settings.", notSupported: "This device can't record audio here.", recordings: "Recordings", play: "Play", delete: "Delete recording", confirmDelete: "Delete", deleteFailed: "Couldn't delete it. Try again.", pageN: "p. {n}", position: "Position", speed: "Speed", close: "Close", jumpToWriting: "Go to when you wrote this", marksHint: "Yellow dots: the moments you wrote on this page. Tap one.", noMarks: "You didn't write on this page during this recording.", noMarksOtherPage: "Go to the page where you recorded to see when you wrote.", playFailed: "Can't play the recording.",
   },
 
@@ -611,7 +644,10 @@ const es: WorkspaceDict = {
     templateBlank: 'En blanco', templateRuled: 'Rayada', templateGrid: 'Cuadriculada', templateDotted: 'Punteada', templateCornell: 'Estudio (Cornell)', cornellHint: 'Página para estudiar: a la izquierda palabras clave y preguntas, a la derecha los apuntes de clase, abajo el resumen. Para repasar, tapa los apuntes y responde a las preguntas.', cornellCue: 'Palabras clave y preguntas', cornellNotes: 'Apuntes', cornellSummary: 'Resumen', untitled: 'Cuaderno sin título',
     format: 'Formato', formatA4: 'A4', formatLetter: 'Carta', formatSquare: 'Cuadrado', paperColor: 'Color del papel',
     pageSettings: 'Ajustes de página', deletePageConfirm: '¿Eliminar esta página?', lastPage: 'Un cuaderno debe tener al menos una página', pages: 'Páginas', reorderPage: 'Mantén pulsado y arrastra para mover la página', closePages: 'Cerrar páginas', onlyBookmarked: 'Solo páginas marcadas', pageN: 'Página {n}', addPage: 'Añadir página', pageFromPhoto: 'Página desde una foto', pageFromPhotoHint: 'La foto llena una página nueva en la que puedes escribir.', addingPage: 'Añadiendo la página…', addPageFailed: 'No se pudo añadir la página. Inténtalo de nuevo.',
-  },  audio: {
+  },  cards: {
+    title: "Repasar", left: "{n} por repasar", close: "Cerrar", preparing: "Preparando las tarjetas…", noneTitle: "Aún no hay tarjetas en este cuaderno", howTo: "Para crear una: rodea la pregunta con el lazo y toca «Pregunta», luego rodea la respuesta y toca «Respuesta». Cada página Estudio (Cornell) con preguntas a la izquierda y apuntes a la derecha es una tarjeta por sí sola.", doneTitle: "¡Hecho! Repasaste {n} tarjetas.", nothingDue: "Hoy no hay nada que repasar.", reviewAll: "Repasar todas ({n})", question: "Pregunta", answer: "Respuesta", pageN: "pág. {n}", showAnswer: "Mostrar la respuesta", again: "Otra vez", knew: "Lo sabía", tryFirst: "Intenta responder y luego mira la respuesta.", openPage: "Abrir la página", delete: "Eliminar tarjeta", confirmDelete: "Eliminar", makeQuestion: "Pregunta", makeAnswer: "Respuesta", pickAnswer: "Tarjeta: ahora rodea la respuesta con el lazo y toca «Respuesta».", cancel: "Cancelar", created: "Tarjeta creada", createFailed: "Tarjeta no guardada. Inténtalo de nuevo.",
+  },
+  audio: {
     title: "Grabar la clase", hint: "Graba el audio mientras escribes. Al escucharlo, toca los puntos amarillos de la barra para oír lo que se decía cuando escribiste esa parte.", record: "Empezar a grabar", recording: "Grabando", paused: "En pausa", pause: "Pausa", resume: "Reanudar", stop: "Detener", saving: "Guardando la grabación…", saveFailed: "Grabación no guardada. Inténtalo de nuevo.", sessionExpired: "Sesión caducada: vuelve a entrar.", retry: "Reintentar", micDenied: "Hace falta permiso del micrófono: actívalo en los ajustes del navegador.", notSupported: "Este dispositivo no puede grabar audio aquí.", recordings: "Grabaciones", play: "Escuchar", delete: "Eliminar grabación", confirmDelete: "Eliminar", deleteFailed: "No se pudo eliminar. Inténtalo de nuevo.", pageN: "pág. {n}", position: "Posición", speed: "Velocidad", close: "Cerrar", jumpToWriting: "Ir a cuando escribiste esto", marksHint: "Puntos amarillos: los momentos en que escribiste en esta página. Toca uno.", noMarks: "No escribiste en esta página durante esta grabación.", noMarksOtherPage: "Ve a la página donde grabaste para ver cuándo escribiste.", playFailed: "No se puede reproducir la grabación.",
   },
 
@@ -730,7 +766,10 @@ const fr: WorkspaceDict = {
     templateBlank: 'Vierge', templateRuled: 'Lignée', templateGrid: 'Quadrillée', templateDotted: 'Pointillée', templateCornell: 'Étude (Cornell)', cornellHint: 'Une page pour réviser : à gauche mots-clés et questions, à droite les notes du cours, en bas le résumé. Pour réviser, cache les notes et réponds aux questions.', cornellCue: 'Mots-clés et questions', cornellNotes: 'Notes', cornellSummary: 'Résumé', untitled: 'Notebook sans titre',
     format: 'Format', formatA4: 'A4', formatLetter: 'Letter', formatSquare: 'Carré', paperColor: 'Couleur du papier',
     pageSettings: 'Paramètres de la page', deletePageConfirm: 'Supprimer cette page ?', lastPage: 'Un notebook doit garder au moins une page', pages: 'Pages', reorderPage: 'Maintenez puis glissez pour déplacer la page', closePages: 'Fermer les pages', onlyBookmarked: 'Pages avec signet uniquement', pageN: 'Page {n}', addPage: 'Ajouter la page', pageFromPhoto: 'Page depuis une photo', pageFromPhotoHint: 'La photo remplit une nouvelle page sur laquelle vous pouvez écrire.', addingPage: 'Ajout de la page…', addPageFailed: 'Impossible d’ajouter la page. Réessayez.',
-  },  audio: {
+  },  cards: {
+    title: "Réviser", left: "{n} à réviser", close: "Fermer", preparing: "Je prépare les cartes…", noneTitle: "Pas encore de flashcards dans ce notebook", howTo: "Pour en créer une : entoure la question au lasso et touche « Question », puis entoure la réponse et touche « Réponse ». Chaque page Étude (Cornell) avec questions à gauche et notes à droite est une flashcard à elle seule.", doneTitle: "Terminé ! Tu as révisé {n} cartes.", nothingDue: "Rien à réviser aujourd'hui.", reviewAll: "Tout réviser ({n})", question: "Question", answer: "Réponse", pageN: "p. {n}", showAnswer: "Voir la réponse", again: "À revoir", knew: "Je savais", tryFirst: "Essaie de répondre, puis regarde la réponse.", openPage: "Ouvrir la page", delete: "Supprimer la flashcard", confirmDelete: "Supprimer", makeQuestion: "Question", makeAnswer: "Réponse", pickAnswer: "Flashcard : entoure maintenant la réponse au lasso et touche « Réponse ».", cancel: "Annuler", created: "Flashcard créée", createFailed: "Flashcard non enregistrée. Réessaie.",
+  },
+  audio: {
     title: "Enregistrer le cours", hint: "Enregistre l'audio pendant que tu écris. À la réécoute, touche les points jaunes de la barre pour entendre ce qui se disait quand tu as écrit ce passage.", record: "Démarrer l'enregistrement", recording: "Enregistrement", paused: "En pause", pause: "Pause", resume: "Reprendre", stop: "Arrêter", saving: "J'enregistre…", saveFailed: "Enregistrement non sauvegardé. Réessaie.", sessionExpired: "Session expirée : reconnecte-toi.", retry: "Réessayer", micDenied: "Autorisation du micro nécessaire : active-la dans les réglages du navigateur.", notSupported: "Cet appareil ne peut pas enregistrer ici.", recordings: "Enregistrements", play: "Écouter", delete: "Supprimer l'enregistrement", confirmDelete: "Supprimer", deleteFailed: "Suppression impossible. Réessaie.", pageN: "p. {n}", position: "Position", speed: "Vitesse", close: "Fermer", jumpToWriting: "Aller au moment où tu as écrit ceci", marksHint: "Points jaunes : les moments où tu as écrit sur cette page. Touche-en un.", noMarks: "Tu n'as pas écrit sur cette page pendant cet enregistrement.", noMarksOtherPage: "Va sur la page où tu as enregistré pour voir quand tu as écrit.", playFailed: "Impossible de lire l'enregistrement.",
   },
 
