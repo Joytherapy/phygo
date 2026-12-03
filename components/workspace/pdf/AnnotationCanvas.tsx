@@ -49,7 +49,7 @@
 // the PDF itself is never modified.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Copy, Palette, Trash2 } from 'lucide-react'
+import { Copy, Loader2, Palette, Trash2, Type } from 'lucide-react'
 import { getStroke } from 'perfect-freehand'
 import type { AnnotationTool, ImageAnnotationData, ShapeAnnotationData, StrokeData, TextAnnotationData, WorkspaceAnnotation } from '@/lib/workspace/types'
 import { PEN_COLORS, PEN_COLORS_ON_DARK } from '@/lib/workspace/types'
@@ -58,6 +58,7 @@ import { inkInput, onCancelTouchGestures } from '@/lib/workspace/inkGestures'
 import { getEraserMode } from '@/lib/workspace/eraserMode'
 import { getPencilState, notePencilUsed, usePencilMode } from '@/lib/workspace/pencilMode'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
+import { useLanguage } from '@/contexts/LanguageContext'
 import { lassoSelect, moveAnnotationData, moveLimits, polygonArea, recolorAnnotationData, scaleAnnotationData, scaleLimits, selectionBounds, type BoxBounds, type MovableData } from '@/lib/workspace/lasso'
 
 const SEL_PAD = 8 // px between the selection and its box
@@ -337,6 +338,7 @@ export default function AnnotationCanvas({
   const movedPendingRef = useRef(false)
   const [selected, setSelected] = useState<string[]>([])
   const ui = useWorkspaceUi()
+  const { lang } = useLanguage()
   const palmIdsRef = useRef<Set<number>>(new Set())
   const lastPenAtRef = useRef(0)
   const momentumRef = useRef<number | null>(null)
@@ -412,6 +414,8 @@ export default function AnnotationCanvas({
   // The selection's box, measured after each render (text notes and images
   // are only sized on screen).
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [toText, setToText] = useState<'idle' | 'busy' | 'failed'>('idle')
+  useEffect(() => setToText((t) => (t === 'busy' ? t : 'idle')), [liveSelected])
   useEffect(() => setPaletteOpen(false), [liveSelected]) // a new selection starts with the palette closed
   const [selectedBounds, setSelectedBounds] = useState<ReturnType<typeof selectionBounds>>(null)
   const lastSelectableRef = useRef(selectable)
@@ -907,6 +911,69 @@ export default function AnnotationCanvas({
     if (!p.onReplace || !p.selected.length) return
     p.onReplace(p.selected, [])
     setSelected([])
+  }
+
+  /** The selected handwriting (pen ink, not highlighter or shapes). */
+  const selectedInk = () => {
+    const p = propsRef.current
+    const set = new Set(p.selected)
+    return p.annotations.filter((a) => set.has(a.id) && a.type === 'stroke' && (a.data as StrokeData).tool !== 'highlighter')
+  }
+
+  /**
+   * "Convert to text": the selected handwriting is drawn black on white into
+   * a small PNG, read by the server, and replaced by a text note in its place
+   * (same colour), as one undo step that brings the ink back.
+   */
+  const convertSelectionToText = async () => {
+    const p = propsRef.current
+    const ink = selectedInk()
+    const { w, h } = sizeRef.current
+    if (!p.onReplace || !ink.length || !w || !h || toText === 'busy') return
+    const b = selectionBounds(ink, ink.map((a) => a.id))
+    if (!b) return
+    const PAD = 16
+    const bw = (b.maxX - b.minX) * w + PAD * 2
+    const bh = (b.maxY - b.minY) * h + PAD * 2
+    const k = Math.min(2, 1024 / Math.max(bw, bh))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bw * k))
+    canvas.height = Math.max(1, Math.round(bh * k))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.setTransform(k, 0, 0, k, (PAD - b.minX * w) * k, (PAD - b.minY * h) * k)
+    ctx.fillStyle = '#000000'
+    for (const a of ink) {
+      const d = a.data as StrokeData
+      const path = strokePath(d.points, { tool: 'pen', width: Math.max(1.5, d.width), ink: d.ink }, { w, h })
+      if (path) ctx.fill(new Path2D(path))
+    }
+    setToText('busy')
+    try {
+      const res = await fetch('/api/workspace/handwriting', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: canvas.toDataURL('image/png'), language: lang }),
+      })
+      const json = await res.json().catch(() => null)
+      const text = typeof json?.text === 'string' ? json.text.trim() : ''
+      if (!res.ok || !text) throw new Error('no text')
+      const lines = Math.max(1, text.split('\n').length)
+      const fontSize = Math.round(Math.min(40, Math.max(12, (((b.maxY - b.minY) * h) / lines) * 0.6)))
+      const color = (ink[0].data as StrokeData).color
+      const cur = propsRef.current
+      if (!cur.onReplace) return
+      const ids = cur.onReplace(
+        ink.map((a) => a.id),
+        [{ type: 'text', data: { x: b.minX, y: b.minY, body: text, color, fontSize, width: Math.min(1 - b.minX, Math.max(0.15, b.maxX - b.minX + 0.02)) } }]
+      )
+      setSelected(ids)
+      setToText('idle')
+    } catch {
+      setToText('failed')
+    }
   }
 
   /** Gives the selection another colour, as one undo step. */
@@ -1492,6 +1559,23 @@ export default function AnnotationCanvas({
                 <span className="h-5 w-5 rounded-full ring-1 ring-black/15 dark:ring-white/20" style={{ background: c }} />
               </button>
             ))}
+          {selectedInk().length > 0 && (
+            <button
+              type="button"
+              onClick={convertSelectionToText}
+              disabled={toText === 'busy'}
+              aria-label={toText === 'busy' ? ui.annotate.lassoToTextBusy : ui.annotate.lassoToText}
+              title={ui.annotate.lassoToText}
+              className={barBtn}
+            >
+              {toText === 'busy' ? <Loader2 size={16} className="animate-spin" /> : <Type size={16} />}
+            </button>
+          )}
+          {toText === 'failed' && (
+            <span role="status" className="px-2 text-xs text-red-600 dark:text-red-400">
+              {ui.annotate.lassoToTextFailed}
+            </span>
+          )}
           <button type="button" onClick={duplicateSelection} aria-label={ui.annotate.lassoDuplicate} title={ui.annotate.lassoDuplicate} className={barBtn}>
             <Copy size={16} />
           </button>

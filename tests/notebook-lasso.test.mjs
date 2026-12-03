@@ -10,6 +10,9 @@
 //     top-left corner, saved as one step that Undo reverts;
 //   - the colour button gives the selection another colour (ink and note,
 //     not highlighter), one step that Undo reverts;
+//   - "Convert to text" sends the handwriting as a PNG and puts a text note
+//     with the answer in its place; Undo brings the ink back; a failure says
+//     so and changes nothing;
 //   - on iPad (Pencil used, so a finger scrolls): circle with the Pencil,
 //     then drag the selection with a FINGER; it moves (field test, Dec 2026:
 //     the finger used to scroll the page instead).
@@ -346,6 +349,87 @@ test('lasso: recolour the selection, Undo reverts it', { skip }, async () => {
     await page.getByRole('button', { name: 'Annulla', exact: true }).click();
     await until(() => parse(byId(pen.id)).color === pen0, 'recolour undone');
   } finally {
+    await ctx.close();
+  }
+});
+
+test('lasso: convert handwriting to text, Undo brings the ink back', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT', reducedMotion: 'reduce' });
+  const [name, value] = sessionCookie('tok-clin', U).split(/=(.*)/s);
+  await ctx.addCookies([{ name, value, url: app.url }]);
+  const page = await ctx.newPage();
+  const seen = [];
+  try {
+    await page.goto(`${app.url}/dashboard/workspace/notebook/${NB}`);
+    const svg = page.locator('svg[preserveAspectRatio="none"]').first();
+    await svg.waitFor({ timeout: 20000 });
+    await page.waitForTimeout(500);
+    const box = await svg.boundingBox();
+    const at = (x, y) => [box.x + x, box.y + y];
+    const parse = (r) => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data);
+    const known = new Set(fake.state.tables.workspace_annotations.map((r) => r.id));
+    const fresh = (type) => fake.state.tables.workspace_annotations.filter((r) => !known.has(r.id) && r.type === type && !r.deleted_at);
+
+    // Two strokes of "handwriting" in an empty corner (bottom left).
+    await page.getByRole('button', { name: 'Penna', exact: true }).click();
+    for (const y of [560, 600]) {
+      await page.mouse.move(...at(60, y));
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++) await page.mouse.move(...at(60 + i * 10, y + Math.sin(i) * 8));
+      await page.mouse.up();
+    }
+    await until(() => fresh('stroke').length === 2, 'strokes saved');
+    const inkIds = fresh('stroke').map((r) => r.id);
+    const color = parse(fresh('stroke')[0]).color;
+
+    await page.getByRole('button', { name: /^Lazo/ }).click();
+    const circle = async () => {
+      await page.mouse.move(...at(40, 530));
+      await page.mouse.down();
+      for (const [x, y] of [[200, 530], [200, 630], [40, 630], [40, 535]]) await page.mouse.move(...at(x, y), { steps: 6 });
+      await page.mouse.up();
+      await page.locator('[data-lasso-selection]').waitFor({ timeout: 5000 });
+    };
+    await circle();
+
+    // A failure first: nothing changes, the bar says so.
+    fake.state.openai = () => undefined;
+    await page.getByRole('button', { name: 'Converti in testo', exact: true }).click();
+    await page.getByText('Non sono riuscito a leggere la scrittura').waitFor({ timeout: 10000 });
+    assert.equal(fresh('stroke').length, 2, 'ink kept on failure');
+    assert.equal(fresh('text').length, 0);
+
+    // Then it reads.
+    fake.state.openaiForward = async (req) => {
+      seen.push(req);
+      return { status: 200, json: { id: 'x', object: 'chat.completion', created: 0, model: req.model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify({ text: 'Ciao\nmondo' }) } }] } };
+    };
+    await page.getByRole('button', { name: 'Converti in testo', exact: true }).click();
+    await until(() => fresh('text').length === 1, 'text note created');
+    await until(() => fresh('stroke').length === 0, 'ink removed');
+    const note = parse(fresh('text')[0]);
+    assert.equal(note.body, 'Ciao\nmondo');
+    assert.equal(note.color, color, 'same colour as the ink');
+    assert.ok(note.x < 0.1 && note.fontSize >= 12 && note.fontSize <= 40, `note where the ink was (${note.x}, ${note.fontSize}px)`);
+    assert.match(seen[0].messages[0].content, /Italian/, 'asks for the page language');
+    // The image sent is the handwriting: a PNG, black ink on white, cropped to it.
+    const url = seen[0].messages[1].content.find((c) => c.type === 'image_url').image_url.url;
+    const png = Buffer.from(url.split(',')[1], 'base64');
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    fs.writeFileSync('/tmp/handwriting-sent.png', png);
+    const dims = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.ok(dims[0] > 150 && dims[0] <= 1024 && dims[1] > 50, `cropped to the writing (${dims})`);
+    const sent = fake.state.requests.filter((r) => r.path.startsWith('/openai/'));
+    assert.ok(sent.length >= 1);
+    await page.locator('[data-testid="text-note"]', { hasText: 'Ciao' }).waitFor({ timeout: 5000 });
+
+    // Undo: the ink is back (new rows), the note gone.
+    await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+    await until(() => fresh('text').length === 0 && fresh('stroke').length === 2, 'conversion undone');
+    assert.ok(fresh('stroke').every((r) => !inkIds.includes(r.id)), 'ink brought back as new rows');
+  } finally {
+    fake.state.openai = undefined;
+    fake.state.openaiForward = undefined;
     await ctx.close();
   }
 });
