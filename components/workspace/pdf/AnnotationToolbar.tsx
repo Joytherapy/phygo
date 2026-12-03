@@ -8,12 +8,13 @@
 // — never a wall of buttons for every tool at once.
 
 import { useEffect, useRef, useState } from 'react'
-import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso } from 'lucide-react'
+import { MousePointer2, Pencil, Highlighter, Eraser, Type, Minus, Square, Circle, MoreHorizontal, Undo2, Redo2, Ban, Hand, PenLine, Spline, Lasso, Star } from 'lucide-react'
 import { HIGHLIGHT_COLORS, PEN_COLORS, TEXT_COLORS, TEXT_BACKGROUND_COLORS, type AnnotationTool, type ImageAnnotationData } from '@/lib/workspace/types'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import InsertImageButton from './InsertImageButton'
 import { setPencilOnly, usePencilMode } from '@/lib/workspace/pencilMode'
 import { setEraserMode, useEraserMode } from '@/lib/workspace/eraserMode'
+import { sameFavorite, togglePenFavorite, usePenFavorites, type PenFavorite } from '@/lib/workspace/penFavorites'
 import { FONT_SIZES, MAX_FONT_SIZE, MIN_FONT_SIZE, stepFontSize } from './TextAnnotationLayer'
 
 const WIDTHS = [2, 3.5, 5.5]
@@ -127,6 +128,23 @@ export default function AnnotationToolbar({
   const isText = tool === 'text'
   const moreActive = MORE_TOOLS.includes(tool)
 
+  // Favourite pens: the current pen (or highlighter) can be saved; a saved
+  // one sets tool, colour and thickness in one tap.
+  const favorites = usePenFavorites()
+  const current: PenFavorite | null =
+    tool === 'pen' ? { tool: 'pen', color: inkColor, width } : isHighlighter ? { tool: 'highlighter', color: markerColor, width: markerWidth } : null
+  const currentSaved = !!current && favorites.some((f) => sameFavorite(f, current))
+  const pickFavorite = (f: PenFavorite) => {
+    onToolChange(f.tool)
+    if (f.tool === 'pen') {
+      onInkColorChange(f.color)
+      onWidthChange(f.width)
+    } else {
+      onMarkerColorChange(f.color)
+      onMarkerWidthChange(f.width)
+    }
+  }
+
   const moreLabel = tool === 'line' ? ui.annotate.line : tool === 'rect' ? ui.annotate.rectangle : tool === 'ellipse' ? ui.annotate.ellipse : null
 
   return (
@@ -223,6 +241,44 @@ export default function AnnotationToolbar({
       )}
 
       {moreActive && <span className="ml-1 hidden sm:inline text-[11px] text-ink/30 dark:text-white/30">{moreLabel}</span>}
+
+      {(favorites.length > 0 || current) && (
+        <>
+          <div className="mx-1 h-5 w-px bg-black/[0.08] dark:bg-white/10" />
+          <div className="flex items-center gap-0.5" data-pen-favorites>
+            {favorites.map((f) => {
+              const on = !!current && sameFavorite(f, current)
+              return (
+                <button
+                  key={`${f.tool}${f.color}${f.width}`}
+                  onClick={() => pickFavorite(f)}
+                  aria-label={`${ui.annotate.favoritePen}: ${f.tool === 'pen' ? ui.annotate.pen : ui.annotate.highlighter} ${f.color} ${f.width}`}
+                  aria-pressed={on}
+                  data-favorite={`${f.tool}:${f.color}:${f.width}`}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${on ? 'bg-[#7C83FF]/10 ring-1 ring-[#7C83FF]/50' : 'hover:bg-ink/5 dark:hover:bg-white/10'}`}
+                >
+                  {f.tool === 'pen' ? (
+                    <span className="rounded-full" style={{ width: Math.min(16, Math.max(6, f.width * 2.4)), height: Math.min(16, Math.max(6, f.width * 2.4)), backgroundColor: f.color }} />
+                  ) : (
+                    <span className="rounded-sm" style={{ width: 16, height: Math.min(12, Math.max(5, f.width * 0.45)), backgroundColor: f.color, opacity: 0.75 }} />
+                  )}
+                </button>
+              )
+            })}
+            {current && (
+              <button
+                onClick={() => togglePenFavorite(current)}
+                aria-label={currentSaved ? ui.annotate.favoriteRemove : ui.annotate.favoriteAdd}
+                title={currentSaved ? ui.annotate.favoriteRemove : ui.annotate.favoriteAdd}
+                aria-pressed={currentSaved}
+                className={btn(false)}
+              >
+                <Star size={14} className={currentSaved ? 'fill-[#F0B44C] text-[#F0B44C]' : ''} />
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Contextual settings — only for the tool that's actually active,
           never all at once (§3). */}
