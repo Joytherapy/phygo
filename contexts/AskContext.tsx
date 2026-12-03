@@ -25,6 +25,10 @@ type AskContextValue = {
   close: () => void
   contextLabel: string | null
   setContextLabel: (label: string | null) => void
+  /** The open notebook's (or document's) topic, e.g. "Protesi di spalla":
+   *  the panel turns it into links to PHYGO content (TopicLinks.tsx). */
+  topic: string | null
+  setTopic: (topic: string | null) => void
 }
 
 const AskContext = createContext<AskContextValue | null>(null)
@@ -32,16 +36,18 @@ const AskContext = createContext<AskContextValue | null>(null)
 export function AskProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [contextLabel, setContextLabelState] = useState<string | null>(null)
+  const [topic, setTopicState] = useState<string | null>(null)
 
   // Stable identity ([] deps) so useAskContextLabel's effect below never
   // re-fires just because this provider itself re-rendered.
   const setContextLabel = useCallback((label: string | null) => setContextLabelState(label), [])
+  const setTopic = useCallback((t: string | null) => setTopicState(t), [])
   const toggle = useCallback(() => setOpen((v) => !v), [])
   const close = useCallback(() => setOpen(false), [])
 
   const value = useMemo(
-    () => ({ open, toggle, close, contextLabel, setContextLabel }),
-    [open, toggle, close, contextLabel, setContextLabel]
+    () => ({ open, toggle, close, contextLabel, setContextLabel, topic, setTopic }),
+    [open, toggle, close, contextLabel, setContextLabel, topic, setTopic]
   )
 
   return <AskContext.Provider value={value}>{children}</AskContext.Provider>
@@ -62,4 +68,14 @@ export function useAskContextLabel(label: string | null) {
     setContextLabel(label)
     return () => setContextLabel(null)
   }, [label, setContextLabel])
+}
+
+/** Call from a notebook or document page with its title: the Ask panel
+ *  shows "Da studiare su PHYGO" links for it. Cleared on unmount. */
+export function useAskTopic(topic: string | null) {
+  const { setTopic } = useAsk()
+  useEffect(() => {
+    setTopic(topic && topic.trim() ? topic.trim() : null)
+    return () => setTopic(null)
+  }, [topic, setTopic])
 }

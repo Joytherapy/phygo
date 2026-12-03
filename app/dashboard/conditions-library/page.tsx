@@ -258,6 +258,22 @@ export default function ConditionsLibraryPage() {
     });
   }, [conditions, search, systemFilter]);
 
+  // ?open=<id> (links from the Workspace "Da studiare su PHYGO" panel):
+  // opens that condition's detail once the list is loaded, and scrolls to it.
+  const [openParam, setOpenParam] = useState<number | null>(null);
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get('open'));
+    if (Number.isInteger(id) && id > 0) setOpenParam(id);
+  }, []);
+  useEffect(() => {
+    if (openParam == null || loading || !conditions.some((c) => c.id === openParam)) return;
+    setExpandedId(openParam);
+    if (!detailCache.has(openParam)) loadDetail(openParam);
+    const id = openParam;
+    setOpenParam(null);
+    requestAnimationFrame(() => document.getElementById(`condition-${id}`)?.scrollIntoView({ block: 'start' }));
+  }, [openParam, loading, conditions]);
+
   const toggleExpand = (id: number) => {
     if (expandedId === id) {
       setExpandedId(null);
@@ -362,7 +378,8 @@ export default function ConditionsLibraryPage() {
               return (
                 <div
                   key={c.id}
-                  className="rounded-2xl border border-black/[0.05] bg-black/[0.02] dark:border-white/[0.06] dark:bg-white/[0.03] overflow-hidden transition-colors"
+                  id={`condition-${c.id}`}
+                  className="scroll-mt-32 rounded-2xl border border-black/[0.05] bg-black/[0.02] dark:border-white/[0.06] dark:bg-white/[0.03] overflow-hidden transition-colors"
                 >
                   <button
                     type="button"

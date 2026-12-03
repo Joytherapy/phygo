@@ -1429,7 +1429,12 @@ function ClinicalToolsPageInner() {
     (initialTab && TAB_PARAM_TO_CATEGORY[initialTab]) || 'functional'
   );
   const [activeScale, setActiveScale] = useState<ScaleKey>('katz');
-  const [activeRegion, setActiveRegion] = useState<BodyRegion>('knee');
+  // ?tab=orthopedic&region=shoulder (links from the Workspace "Da studiare
+  // su PHYGO" panel) opens that region's orthopedic tests.
+  const regionParam = searchParams.get('region');
+  const [activeRegion, setActiveRegion] = useState<BodyRegion>(
+    regionParam && (['knee', 'shoulder', 'hip', 'spine', 'ankle', 'elbow-wrist', 'cervical'] as string[]).includes(regionParam) ? (regionParam as BodyRegion) : 'knee'
+  );
   const [orthoTests, setOrthoTests] = useState<Record<BodyRegion, OrthoTestContent[]> | null>(null);
   const [orthoLoading, setOrthoLoading] = useState(false);
   const [orthoError, setOrthoError] = useState<string | null>(null);

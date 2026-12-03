@@ -9,7 +9,7 @@ import NotebookPageView, { type NotebookCreatableAnnotation } from '@/components
 import type { NewPageOptions } from '@/components/workspace/notebook/NewPageMenu'
 import { getSupabaseBrowserClient } from '@/lib/supabaseBrowserClient'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
-import { useAskContextLabel } from '@/contexts/AskContext'
+import { useAskContextLabel, useAskTopic } from '@/contexts/AskContext'
 import { signedUrlFor } from '@/lib/workspace/signedUrl'
 import { applyPending, newAnnotationId, pendingAnnotationChanges, useAnnotationSaveQueue } from '@/lib/workspace/useAnnotationSaveQueue'
 import { applyEffect, isEmptyStep, redoStep, remapStep, undoStep, type HistoryStep, type StepEffect } from '@/lib/workspace/annotationHistory'
@@ -59,6 +59,9 @@ export default function WorkspaceNotebookPageRoute() {
   useAskContextLabel(
     notebook ? `Writing in the "${notebook.name}" notebook (page ${pageIndex + 1}) in PHYGO Workspace.` : null
   )
+  // The notebook's name is its topic ("Protesi di spalla"): the Ask panel
+  // links it to PHYGO content (components/workspace/TopicLinks.tsx).
+  useAskTopic(notebook?.name ?? null)
 
   const load = useCallback(async () => {
     setLoading(true)

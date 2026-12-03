@@ -23,10 +23,11 @@ import { useState, useRef } from 'react'
 import { Sparkles, Send, X, Loader2 } from 'lucide-react'
 import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 import { useLanguage } from '@/contexts/LanguageContext'
+import TopicLinks from '../TopicLinks'
 
 type Turn = { question: string; answer?: string; error?: string }
 
-export default function AskPhygoPanel({ contextLabel, onClose }: { contextLabel?: string | null; onClose: () => void }) {
+export default function AskPhygoPanel({ contextLabel, topic, onClose }: { contextLabel?: string | null; topic?: string | null; onClose: () => void }) {
   const ui = useWorkspaceUi()
   const { lang } = useLanguage()
   const [question, setQuestion] = useState('')
@@ -90,6 +91,8 @@ export default function AskPhygoPanel({ contextLabel, onClose }: { contextLabel?
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        {/* The open notebook's topic, linked to PHYGO content. */}
+        {topic && <TopicLinks topic={topic} />}
         {turns.length === 0 && <p className="text-sm text-ink/55 dark:text-white/40">{contextLabel ? ui.ask.empty : ui.ask.emptyGeneral}</p>}
         {turns.map((t, i) => (
           <div key={i} className="space-y-1.5">

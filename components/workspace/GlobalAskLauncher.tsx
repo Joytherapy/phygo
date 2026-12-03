@@ -15,7 +15,7 @@ import { useWorkspaceUi } from '@/lib/i18n/workspaceStrings'
 
 export default function GlobalAskLauncher() {
   const ui = useWorkspaceUi()
-  const { open, toggle, close, contextLabel } = useAsk()
+  const { open, toggle, close, contextLabel, topic } = useAsk()
 
   return (
     <>
@@ -41,7 +41,7 @@ export default function GlobalAskLauncher() {
               panel sit beside page content without blocking it). */}
           <div className="fixed inset-0 z-[75] bg-black/20 sm:hidden" onClick={close} />
           <div className="fixed inset-y-0 right-0 z-[80] w-full sm:w-96 p-0 sm:p-4">
-            <AskPhygoPanel contextLabel={contextLabel} onClose={close} />
+            <AskPhygoPanel contextLabel={contextLabel} topic={topic} onClose={close} />
           </div>
         </>
       )}
